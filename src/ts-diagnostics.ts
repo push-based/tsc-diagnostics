@@ -26,6 +26,8 @@ export interface CliOptions {
     targetRoot: string;
     mode: DiagnosticMode;
     project?: string;
+    /** Report name; defaults to the target root's folder name. */
+    name?: string;
     typescriptPath?: string;
     trace: boolean;
     analyzeTrace: boolean;
@@ -62,6 +64,8 @@ Modes:
 Options:
   -m, --mode <mode>          Diagnostics mode to run
   -p, --project <path>       Path to tsconfig.json, relative to target root
+  -n, --name <name>          Report name (default: the target root's folder name).
+                             Only with a single target root
   -f, --reportFormat <format> Format of the report to generate (default: html)
   --typescript <path>        Path to the TypeScript package or tsc entrypoint
   --trace                    Generate a TypeScript trace (automatically runs analyze-trace)
@@ -77,10 +81,10 @@ Options:
 Environment Variables:
   TSD_OUTPUT  Parent directory for all reports (default: ./ts-diagnostics per project)
 
-Output (output-base defaults to the target root):
-  <output-base>/ts-diagnostics/<timestamp>/<target-name>-ts-diagnostics.json
-  <output-base>/ts-diagnostics/<timestamp>/<target-name>-ts-diagnostics.html
-  With --output-dir: <output-dir>/<timestamp>/<target-name>-ts-diagnostics.json|html
+Output (output-base defaults to the target root; <name> defaults to the target folder name):
+  <output-base>/ts-diagnostics/<timestamp>/<name>-ts-diagnostics.json
+  <output-base>/ts-diagnostics/<timestamp>/<name>-ts-diagnostics.html
+  With --output-dir: <output-dir>/<timestamp>/<name>-ts-diagnostics.json|html
 
 Examples:
   tsc-diagnostics diagnostics ./projects/test-lib-1 \\
@@ -148,6 +152,24 @@ function parseReportFormat(value: string): ReportFormat {
     );
 }
 
+function parseName(value: string | undefined, option: string): string {
+    if (value === undefined) {
+        throw new Error(`Missing value for ${option}`);
+    }
+
+    if (value.trim() === "") {
+        throw new Error(`${option} must not be empty.`);
+    }
+
+    if (/[\\/]/.test(value)) {
+        throw new Error(
+            `Invalid ${option} "${value}": the name must not contain "/" or "\\".`,
+        );
+    }
+
+    return value;
+}
+
 function parseArgs(argv: string[]): CliOptions {
     if (
         argv.length === 0 ||
@@ -209,6 +231,11 @@ function parseArgs(argv: string[]): CliOptions {
                     ++index,
                     argument,
                 );
+                break;
+
+            case "-n":
+            case "--name":
+                options.name = parseName(ownArgs[++index], argument);
                 break;
 
             case "-f":
@@ -569,6 +596,11 @@ function buildDateStamp(date: Date): string {
         .replace(/\..+$/, "");
 }
 
+/** The report name: `--name`, or the target root's folder name. */
+function reportName(options: CliOptions): string {
+    return options.name ?? basename(options.targetRoot);
+}
+
 interface TraceAnalysisResult {
     command: string[];
     exitCode: number | null;
@@ -733,9 +765,7 @@ async function runDiagnostics(
                             schemaVersion: 1,
                             mode: options.mode,
                             targetRoot: options.targetRoot,
-                            targetName: basename(
-                                options.targetRoot,
-                            ),
+                            targetName: reportName(options),
                             ...(options.project && options.project !== 'tsconfig.lib.json' ? { project: options.project } : {}),
                             generatedAt:
                                 finishedAt.toISOString(),
@@ -826,9 +856,7 @@ function describeCompilerFailure(result: DiagnosticsResult): string {
 export async function runDiagnosticsCli(args: string[]): Promise<DiagnosticsResult> {
     const options = parseArgs(args);
 
-    const targetName = basename(
-        options.targetRoot,
-    );
+    const targetName = reportName(options);
 
     const typescriptCliPath =
         findTypeScriptCli(options);
@@ -1071,6 +1099,21 @@ export async function runDiagnosticsMultiCli(args: string[]): Promise<void> {
     }
 
     const optionArgs = argv.slice(argIndex);
+
+    // Every project would get the same report name. Only options before `--`
+    // count; after it, arguments belong to the compiler.
+    const separatorIndex = optionArgs.indexOf("--");
+    const ownOptionArgs =
+        separatorIndex >= 0 ? optionArgs.slice(0, separatorIndex) : optionArgs;
+    if (
+        targetRoots.length > 1 &&
+        (ownOptionArgs.includes("-n") || ownOptionArgs.includes("--name"))
+    ) {
+        throw new Error(
+            `-n/--name needs exactly one target root, but ${targetRoots.length} were given ` +
+            `(${targetRoots.join(", ")}). Run each project separately to name its report.`,
+        );
+    }
 
     // Single project: run normally (with the expanded path, not the raw pattern)
     // and pass tsc's exit code through.

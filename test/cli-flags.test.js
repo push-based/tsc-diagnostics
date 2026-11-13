@@ -70,6 +70,100 @@ function freshOutputDir(name) {
     return dir;
 }
 
+describe("diagnostics -n/--name", () => {
+    test("names the report files and targetName", () => {
+        const outputDir = freshOutputDir("name");
+        const result = diagnostics("packages/app-a", "-n", "custom", "--output-dir", outputDir);
+        assert.equal(result.status, 0, result.output);
+        const json = onlyReport(outputDir, "custom-ts-diagnostics.json");
+        assert.equal(readJson(json).targetName, "custom");
+        const folder = path.dirname(json);
+        assert.ok(fs.existsSync(path.join(folder, "custom-ts-diagnostics.html")));
+        assert.equal(fs.readdirSync(folder).some((file) => file.startsWith("app-a-")), false);
+    });
+
+    // analyze-trace runs through `npx`; a stand-in on PATH keeps the test
+    // offline. Spawning `npx` without a shell does not work on Windows yet.
+    test("names the trace analysis file", { skip: process.platform === "win32" && "npx is spawned without a shell" }, () => {
+        const outputDir = freshOutputDir("name-trace");
+        const bin = path.join(ws.root, "fake-bin");
+        fs.mkdirSync(bin, { recursive: true });
+        fs.writeFileSync(path.join(bin, "npx"), "#!/bin/sh\necho fake analyze-trace\n", { mode: 0o755 });
+        const result = ws.run(cli, [
+            "diagnostics", "packages/app-a", "-n", "custom", "--trace",
+            "--output-dir", outputDir, "--typescript", typescriptPath,
+        ], { env: { ...process.env, TSD_OUTPUT: "", PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
+        assert.equal(result.status, 0, result.output);
+        const folder = path.dirname(onlyReport(outputDir, "custom-ts-diagnostics.json"));
+        assert.equal(fs.readFileSync(path.join(folder, "custom-trace-analysis.txt"), "utf8").trim(), "fake analyze-trace");
+        assert.ok(fs.existsSync(path.join(folder, "trace.json")));
+    });
+
+    test("--name works as the long form", () => {
+        const outputDir = freshOutputDir("name-long");
+        const result = diagnostics("packages/app-a", "--name", "long", "--output-dir", outputDir);
+        assert.equal(result.status, 0, result.output);
+        assert.equal(readJson(onlyReport(outputDir, "long-ts-diagnostics.json")).targetName, "long");
+    });
+
+    for (const [value, message] of [
+        ["a/b", /must not contain "\/" or "\\"/],
+        ["a\\b", /must not contain "\/" or "\\"/],
+        ["", /--name must not be empty/],
+        ["  ", /--name must not be empty/],
+    ]) {
+        test(`rejects ${JSON.stringify(value)} and writes nothing`, () => {
+            const outputDir = freshOutputDir("name-invalid");
+            const result = diagnostics("packages/app-b", "--name", value, "--output-dir", outputDir);
+            assert.equal(result.status, 1, result.output);
+            assert.match(result.output, message);
+            assert.doesNotMatch(result.output, /Running --/);
+            assert.equal(fs.existsSync(outputDir), false);
+            assert.equal(fs.existsSync(defaultBase("app-b")), false);
+        });
+    }
+
+    test("a missing value is an error", () => {
+        const result = ws.run(cli, ["diagnostics", "packages/app-b", "-n"]);
+        assert.equal(result.status, 1, result.output);
+        assert.match(result.output, /Missing value for -n/);
+        assert.equal(fs.existsSync(defaultBase("app-b")), false);
+    });
+
+    test("fails before compiling when two target roots are given", () => {
+        const result = diagnostics("packages/app-a", "packages/app-b", "-n", "both");
+        assert.equal(result.status, 1, result.output);
+        assert.match(result.output, /-n\/--name needs exactly one target root, but 2 were given/);
+        assert.doesNotMatch(result.output, /Running --|\[1\/2\]/);
+        assert.equal(fs.existsSync(defaultBase("app-b")), false);
+    });
+
+    test("fails before compiling when a glob matches two folders", () => {
+        const result = diagnostics("packages/app-*", "--name", "both");
+        assert.equal(result.status, 1, result.output);
+        assert.match(result.output, /needs exactly one target root, but 2 were given/);
+        assert.doesNotMatch(result.output, /Running --|\[1\/2\]/);
+        assert.equal(fs.existsSync(defaultBase("app-b")), false);
+    });
+
+    test("a glob matching one folder may be named", () => {
+        const outputDir = freshOutputDir("name-glob");
+        const result = diagnostics("packages/app-b*", "-n", "only-b", "--output-dir", outputDir);
+        assert.equal(result.status, 0, result.output);
+        assert.equal(readJson(onlyReport(outputDir, "only-b-ts-diagnostics.json")).targetName, "only-b");
+    });
+
+    test("-n after `--` belongs to the compiler, not to the name check", () => {
+        const result = ws.run(cli, [
+            "diagnostics", "packages/app-a", "packages/app-b",
+            "--typescript", typescriptPath, "--output-dir", freshOutputDir("name-after-separator"),
+            "--", "-n",
+        ]);
+        assert.doesNotMatch(result.output, /needs exactly one target root/);
+        assert.match(result.output, /\[1\/2\]/);
+    });
+});
+
 describe("diagnostics --output-dir", () => {
     test("writes <dir>/<timestamp>/ without a ts-diagnostics folder", () => {
         fs.rmSync(defaultBase("app-b"), { recursive: true, force: true });

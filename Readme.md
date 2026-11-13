@@ -85,6 +85,7 @@ npx tsc-diagnostics diagnostics <target-root...> [options] [-- <extra tsc args>]
 |--------|-------------|
 | `-m, --mode <mode>` | Diagnostics mode: `diagnostics` or `extendedDiagnostics` (default: `diagnostics`) |
 | `-p, --project <path>` | Path to `tsconfig.json`, relative to target root |
+| `-n, --name <name>` | Report name, used for `targetName` in the JSON and for the file names (default: the target root's folder name). Must not contain `/` or `\`. Only allowed with exactly one target root. |
 | `-f, --reportFormat <format>` | Report format: `html` (default: `html`) |
 | `--typescript <path>` | Path to the TypeScript package or tsc entrypoint |
 | `--trace` | Generate a TypeScript trace and run analyze-trace on it |
@@ -285,12 +286,14 @@ npx tsc-diagnostics list --tsconfig ./tsconfig.json
 ```
 <target-root>/ts-diagnostics/
 └── YYYY-MM-DDTHH-MM-SS/
-    ├── <target-folder-name>-ts-diagnostics.json
-    ├── <target-folder-name>-ts-diagnostics.html
-    ├── <target-folder-name>-trace-analysis.txt   (with --trace)
-    ├── trace.json                              (with --trace)
-    └── types.json                              (with --trace)
+    ├── <name>-ts-diagnostics.json
+    ├── <name>-ts-diagnostics.html
+    ├── <name>-trace-analysis.txt   (with --trace)
+    ├── trace.json                  (with --trace)
+    └── types.json                  (with --trace)
 ```
+
+`<name>` is the target folder's name, or the value of `-n/--name`.
 
 Each run gets its own timestamped folder, which holds both the diagnostics reports and the trace files. With `-o/--output-base` or the `TSD_OUTPUT` environment variable, the CLI creates the `ts-diagnostics/` folder there instead of in the target root. With `--output-dir <path>`, the timestamped folder is created directly in `<path>`.
 
