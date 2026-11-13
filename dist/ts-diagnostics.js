@@ -17,6 +17,7 @@ const glob_1 = require("./glob");
 const serialize_for_script_1 = require("./serialize-for-script");
 const theme_splice_1 = require("./theme-splice");
 const tsconfig_checks_1 = require("./tsconfig-checks");
+const typescript_api_1 = require("./typescript-api");
 const metric_utils_1 = require("./utils/metric-utils");
 const TSD_OUTPUT = node_process_1.default.env.TSD_OUTPUT;
 function printUsage() {
@@ -492,6 +493,9 @@ function describeCompilerFailure(result) {
  */
 async function runDiagnosticsCli(args) {
     const options = parseArgs(args);
+    // --fix needs the TypeScript JavaScript API; fail before writing anything.
+    if (options.fix)
+        (0, typescript_api_1.loadTypeScriptApi)();
     const targetName = (0, node_path_1.basename)(options.targetRoot);
     const typescriptCliPath = findTypeScriptCli(options);
     const baseOutputDirectory = (0, node_path_1.resolve)(options.outputBase ?? options.targetRoot, `ts-diagnostics`);

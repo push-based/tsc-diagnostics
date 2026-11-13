@@ -8,6 +8,7 @@ exports.runFixTsconfigCli = runFixTsconfigCli;
 const node_fs_1 = require("node:fs");
 const node_process_1 = __importDefault(require("node:process"));
 const tsconfig_checks_1 = require("./tsconfig-checks");
+const typescript_api_1 = require("./typescript-api");
 function printUsage() {
     console.log(`
 Usage:
@@ -75,6 +76,7 @@ async function runFixTsconfigCli(args) {
         printUsage();
         node_process_1.default.exit(1);
     }
+    (0, typescript_api_1.loadTypeScriptApiOrExit)();
     if (!(0, node_fs_1.existsSync)(options.workspaceRoot)) {
         console.error(`Workspace root not found: ${options.workspaceRoot}`);
         node_process_1.default.exit(1);
