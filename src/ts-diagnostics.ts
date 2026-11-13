@@ -15,6 +15,7 @@ import { expandGlobPattern, isGlobPattern } from "./glob";
 import { injectScriptData } from "./serialize-for-script";
 import { spliceMarkerBlock } from "./theme-splice";
 import { auditTsconfigSettings, applyTsconfigFixes, printFixReport } from "./tsconfig-checks";
+import { loadTypeScriptApi } from "./typescript-api";
 import { findCompileErrors } from "./utils/metric-utils";
 
 const TSD_OUTPUT = process.env.TSD_OUTPUT;
@@ -806,6 +807,8 @@ function describeCompilerFailure(result: DiagnosticsResult): string {
  */
 export async function runDiagnosticsCli(args: string[]): Promise<DiagnosticsResult> {
     const options = parseArgs(args);
+    // --fix needs the TypeScript JavaScript API; fail before writing anything.
+    if (options.fix) loadTypeScriptApi();
 
     const targetName = basename(
         options.targetRoot,

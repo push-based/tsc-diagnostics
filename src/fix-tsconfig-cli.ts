@@ -3,6 +3,7 @@
 import { existsSync } from "node:fs";
 import process from "node:process";
 import { auditTsconfigSettings, applyTsconfigFixes, printFixReport } from "./tsconfig-checks";
+import { loadTypeScriptApiOrExit } from "./typescript-api";
 
 interface CliOptions {
     workspaceRoot: string;
@@ -88,6 +89,8 @@ export async function runFixTsconfigCli(args: string[]): Promise<void> {
         printUsage();
         process.exit(1);
     }
+
+    loadTypeScriptApiOrExit();
 
     if (!existsSync(options.workspaceRoot)) {
         console.error(`Workspace root not found: ${options.workspaceRoot}`);
