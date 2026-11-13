@@ -1163,7 +1163,9 @@ function mountPlot(containerId, plot) {
             ["Exit code", String(report.exitCode)],
             ["Generated", generated.toLocaleString()],
             ["Working directory", report.cwd],
-            ["Command", report.command.slice(1).map(x => x.includes("/") ? x.split("/").pop() : x).join(" ")]
+            // Paths are shortened to their last segment; flags such as
+            // --cpu-prof-dir=/a/b are kept whole.
+            ["Command", report.command.slice(1).map(x => !x.startsWith("-") && /[\\/]/.test(x) ? x.split(/[\\/]/).pop() : x).join(" ")]
         ];
         document.querySelector("#metadata").innerHTML = metadata.map(([key, value]) => `
           <div>

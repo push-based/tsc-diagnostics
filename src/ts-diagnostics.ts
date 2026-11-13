@@ -36,6 +36,8 @@ export interface CliOptions {
     outputBase?: string;
     /** Exact parent of the run folder: `<outputDir>/<timestamp>/`. */
     outputDir?: string;
+    /** Node.js flags inserted before the compiler CLI path. */
+    nodeOptions: string[];
     build: boolean;
     reportFormat: ReportFormat | null;
     pretty: boolean;
@@ -76,6 +78,8 @@ Options:
   -o, --output-base <path>   Parent directory for generated output (overrides TSD_OUTPUT env var)
   --output-dir <path>        Write the run folder directly into <path>, without a
                              ts-diagnostics/ folder (overrides TSD_OUTPUT; not with -o)
+  --node-options <flags>     Node.js flags for the compiler process, split on whitespace,
+                             e.g. "--max-old-space-size=8192"
   --build                    Run TypeScript in build mode
   --pretty                   Preserve pretty compiler output
   --fix                      Apply tsconfig performance fixes before diagnostics
@@ -174,6 +178,10 @@ function parseName(value: string | undefined, option: string): string {
     return value;
 }
 
+function parseNodeOptions(value: string): string[] {
+    return value.split(/\s+/).filter(Boolean);
+}
+
 function parseArgs(argv: string[]): CliOptions {
     if (
         argv.length === 0 ||
@@ -214,6 +222,7 @@ function parseArgs(argv: string[]): CliOptions {
         build: false,
         pretty: false,
         fix: false,
+        nodeOptions: [],
         extraArgs,
     };
 
@@ -283,6 +292,14 @@ function parseArgs(argv: string[]): CliOptions {
             case "--output-dir":
                 options.outputDir = resolve(
                     requireValue(ownArgs, ++index, argument),
+                );
+                break;
+
+            case "--node-options":
+                options.nodeOptions.push(
+                    ...parseNodeOptions(
+                        requireValue(ownArgs, ++index, argument),
+                    ),
                 );
                 break;
 
@@ -719,8 +736,10 @@ async function runDiagnostics(
     const compilerArgs =
         buildCompilerArguments(options, tracePath);
 
+    // Built once, so the recorded command is exactly what is spawned.
     const command = [
         process.execPath,
+        ...options.nodeOptions,
         typescriptCliPath,
         ...compilerArgs,
     ];
@@ -731,11 +750,8 @@ async function runDiagnostics(
     return new Promise<DiagnosticsResult>(
         (resolveRun, reject) => {
             const child = spawn(
-                process.execPath,
-                [
-                    typescriptCliPath,
-                    ...compilerArgs,
-                ],
+                command[0],
+                command.slice(1),
                 {
                     cwd: options.targetRoot,
                     env: {

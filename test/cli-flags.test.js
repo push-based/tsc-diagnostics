@@ -317,3 +317,45 @@ describe("unique run folders", () => {
         assert.equal(runFolders(outputDir).length, 2);
     });
 });
+
+describe("diagnostics --node-options", () => {
+    test("passes Node flags before the compiler CLI and records them", () => {
+        const outputDir = freshOutputDir("node-options");
+        const result = diagnostics(
+            "packages/app-a",
+            "--node-options", "--max-old-space-size=256 --no-warnings",
+            "--output-dir", outputDir,
+        );
+        assert.equal(result.status, 0, result.output);
+        const report = readJson(onlyReport(outputDir, "app-a-ts-diagnostics.json"));
+        assert.equal(report.command[0], process.execPath);
+        assert.deepEqual(report.command.slice(1, 3), ["--max-old-space-size=256", "--no-warnings"]);
+        assert.match(report.command[3], /[\\/]tsc$/);
+        assert.equal(report.command[4], "--diagnostics");
+    });
+
+    test("extra whitespace is ignored and `--` still separates compiler arguments", () => {
+        const outputDir = freshOutputDir("node-options-separator");
+        const result = ws.run(cli, [
+            "diagnostics", "packages/app-a",
+            "--node-options", "  --no-warnings   --title=tsd/run ",
+            "--output-dir", outputDir,
+            "--typescript", typescriptPath,
+            "--", "--noEmit",
+        ]);
+        assert.equal(result.status, 0, result.output);
+        const htmlFile = onlyReport(outputDir, "app-a-ts-diagnostics.html");
+        const report = readJson(path.join(path.dirname(htmlFile), "app-a-ts-diagnostics.json"));
+        assert.deepEqual(report.command.slice(1, 3), ["--no-warnings", "--title=tsd/run"]);
+        assert.equal(report.command.at(-1), "--noEmit");
+        // The detail report shortens paths, but not flags that contain one.
+        const metadata = renderReportPage(htmlFile)("#metadata").innerHTML;
+        assert.match(metadata, /--no-warnings --title=tsd\/run tsc --diagnostics/);
+    });
+
+    test("a missing value is an error", () => {
+        const result = ws.run(cli, ["diagnostics", "packages/app-a", "--typescript", typescriptPath, "--node-options"]);
+        assert.equal(result.status, 1, result.output);
+        assert.match(result.output, /Missing value for --node-options/);
+    });
+});

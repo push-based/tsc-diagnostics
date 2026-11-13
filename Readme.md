@@ -93,6 +93,7 @@ npx tsc-diagnostics diagnostics <target-root...> [options] [-- <extra tsc args>]
 | `--analyze-trace` | Run analyze-trace. `--trace` turns this on already. |
 | `-o, --output-base <path>` | Parent directory for generated output (overrides `TSD_OUTPUT` env var) |
 | `--output-dir <path>` | Write the run folder directly into `<path>`: `<path>/<timestamp>/`, without a `ts-diagnostics/` folder. Overrides `TSD_OUTPUT`; cannot be combined with `-o`. |
+| `--node-options <flags>` | Node.js flags for the compiler process, for example `"--max-old-space-size=8192"` or `"--cpu-prof --cpu-prof-dir=./profiles"`. Split on whitespace (no shell) and recorded in `command` in the JSON. |
 | `--build` | Run `tsc --build` instead of `tsc --project` |
 | `--pretty` | Keep tsc's colored, pretty-printed output |
 | `--fix` | Apply the [`fix-tsconfig`](#fix-tsconfig) fixes under the target root before running diagnostics |
