@@ -30,6 +30,8 @@ export interface CliOptions {
     trace: boolean;
     analyzeTrace: boolean;
     outputBase?: string;
+    /** Exact parent of the run folder: `<outputDir>/<timestamp>/`. */
+    outputDir?: string;
     build: boolean;
     reportFormat: ReportFormat | null;
     pretty: boolean;
@@ -65,6 +67,8 @@ Options:
   --trace                    Generate a TypeScript trace (automatically runs analyze-trace)
   --analyze-trace            Explicitly enable analyze-trace (enabled by default with --trace)
   -o, --output-base <path>   Parent directory for generated output (overrides TSD_OUTPUT env var)
+  --output-dir <path>        Write the run folder directly into <path>, without a
+                             ts-diagnostics/ folder (overrides TSD_OUTPUT; not with -o)
   --build                    Run TypeScript in build mode
   --pretty                   Preserve pretty compiler output
   --fix                      Apply tsconfig performance fixes before diagnostics
@@ -76,6 +80,7 @@ Environment Variables:
 Output (output-base defaults to the target root):
   <output-base>/ts-diagnostics/<timestamp>/<target-name>-ts-diagnostics.json
   <output-base>/ts-diagnostics/<timestamp>/<target-name>-ts-diagnostics.html
+  With --output-dir: <output-dir>/<timestamp>/<target-name>-ts-diagnostics.json|html
 
 Examples:
   tsc-diagnostics diagnostics ./projects/test-lib-1 \\
@@ -236,6 +241,12 @@ function parseArgs(argv: string[]): CliOptions {
                 );
                 break;
 
+            case "--output-dir":
+                options.outputDir = resolve(
+                    requireValue(ownArgs, ++index, argument),
+                );
+                break;
+
             case "--build":
                 options.build = true;
                 break;
@@ -265,8 +276,16 @@ function parseArgs(argv: string[]): CliOptions {
         options.analyzeTrace = true;
     }
 
-    // Apply environment variable for output path if not provided via CLI
-    if (!options.outputBase && TSD_OUTPUT) {
+    if (options.outputDir && options.outputBase) {
+        throw new Error(
+            "--output-dir and -o/--output-base cannot be combined. " +
+            "Use --output-dir for <dir>/<timestamp>/, or -o for <dir>/ts-diagnostics/<timestamp>/.",
+        );
+    }
+
+    // Apply environment variable for output path if not provided via CLI.
+    // --output-dir wins over TSD_OUTPUT.
+    if (!options.outputBase && !options.outputDir && TSD_OUTPUT) {
         options.outputBase = isAbsolute(TSD_OUTPUT)
             ? TSD_OUTPUT
             : resolve(process.cwd(), TSD_OUTPUT);
@@ -814,10 +833,12 @@ export async function runDiagnosticsCli(args: string[]): Promise<DiagnosticsResu
     const typescriptCliPath =
         findTypeScriptCli(options);
 
-    const baseOutputDirectory = resolve(
-        options.outputBase ?? options.targetRoot,
-        `ts-diagnostics`,
-    );
+    const baseOutputDirectory =
+        options.outputDir ??
+        resolve(
+            options.outputBase ?? options.targetRoot,
+            `ts-diagnostics`,
+        );
 
     const runStamp = buildDateStamp(new Date());
 

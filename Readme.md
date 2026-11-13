@@ -90,6 +90,7 @@ npx tsc-diagnostics diagnostics <target-root...> [options] [-- <extra tsc args>]
 | `--trace` | Generate a TypeScript trace and run analyze-trace on it |
 | `--analyze-trace` | Run analyze-trace. `--trace` turns this on already. |
 | `-o, --output-base <path>` | Parent directory for generated output (overrides `TSD_OUTPUT` env var) |
+| `--output-dir <path>` | Write the run folder directly into `<path>`: `<path>/<timestamp>/`, without a `ts-diagnostics/` folder. Overrides `TSD_OUTPUT`; cannot be combined with `-o`. |
 | `--build` | Run `tsc --build` instead of `tsc --project` |
 | `--pretty` | Keep tsc's colored, pretty-printed output |
 | `--fix` | Apply the [`fix-tsconfig`](#fix-tsconfig) fixes under the target root before running diagnostics |
@@ -291,7 +292,7 @@ npx tsc-diagnostics list --tsconfig ./tsconfig.json
     └── types.json                              (with --trace)
 ```
 
-Each run gets its own timestamped folder, which holds both the diagnostics reports and the trace files. With `-o/--output-base` or the `TSD_OUTPUT` environment variable, the CLI creates the `ts-diagnostics/` folder there instead of in the target root.
+Each run gets its own timestamped folder, which holds both the diagnostics reports and the trace files. With `-o/--output-base` or the `TSD_OUTPUT` environment variable, the CLI creates the `ts-diagnostics/` folder there instead of in the target root. With `--output-dir <path>`, the timestamped folder is created directly in `<path>`.
 
 ### Output format
 
