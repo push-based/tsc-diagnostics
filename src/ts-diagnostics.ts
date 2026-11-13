@@ -88,6 +88,7 @@ Output (output-base defaults to the target root; <name> defaults to the target f
   <output-base>/ts-diagnostics/<timestamp>/<name>-ts-diagnostics.json
   <output-base>/ts-diagnostics/<timestamp>/<name>-ts-diagnostics.html
   With --output-dir: <output-dir>/<timestamp>/<name>-ts-diagnostics.json|html
+  A run that starts in the same second as an earlier one gets <timestamp>_2, _3, ...
 
 Examples:
   tsc-diagnostics diagnostics ./projects/test-lib-1 \\
@@ -607,6 +608,40 @@ function buildDateStamp(date: Date): string {
         .replace(/\..+$/, "");
 }
 
+/**
+ * Creates and returns a new run folder `<base>/<stamp>`. When that folder
+ * exists already (a run started in the same second), it uses
+ * `<stamp>_2`, `<stamp>_3`, ... instead, so two runs never share a folder.
+ * Creating the folder without `recursive` fails when it exists, which also
+ * keeps concurrent processes apart.
+ *
+ * The separator is `_` because it sorts after `/` and `\`: both the folder
+ * names and full report paths (`<stamp>/x.json` before `<stamp>_2/x.json`)
+ * then sort chronologically as strings. A `-` would sort before `/`.
+ */
+async function createRunDirectory(
+    baseDirectory: string,
+    stamp: string,
+): Promise<string> {
+    await mkdir(baseDirectory, { recursive: true });
+
+    for (let attempt = 1; ; attempt += 1) {
+        const runDirectory = resolve(
+            baseDirectory,
+            attempt === 1 ? stamp : `${stamp}_${attempt}`,
+        );
+
+        try {
+            await mkdir(runDirectory);
+            return runDirectory;
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+                throw error;
+            }
+        }
+    }
+}
+
 /** The report name: `--name`, or the target root's folder name. */
 function reportName(options: CliOptions): string {
     return options.name ?? basename(options.targetRoot);
@@ -880,31 +915,25 @@ export async function runDiagnosticsCli(args: string[]): Promise<DiagnosticsResu
             `ts-diagnostics`,
         );
 
-    const runStamp = buildDateStamp(new Date());
-
-    const runOutputDirectory = resolve(
-        baseOutputDirectory,
-        runStamp,
-    );
-
-    const tracePathForRun = options.trace
-        ? runOutputDirectory
-        : undefined;
-
     const runOptions: CliOptions = {
         ...options,
         trace: options.trace,
     };
 
-    if (options.analyzeTrace && !tracePathForRun) {
+    if (options.analyzeTrace && !options.trace) {
         throw new Error(
             "--analyze-trace requires --trace flag.",
         );
     }
 
-    await mkdir(runOutputDirectory, {
-        recursive: true,
-    });
+    const runOutputDirectory = await createRunDirectory(
+        baseOutputDirectory,
+        buildDateStamp(new Date()),
+    );
+
+    const tracePathForRun = options.trace
+        ? runOutputDirectory
+        : undefined;
 
     let fixReport: DiagnosticsResult["fixReport"] | undefined;
 

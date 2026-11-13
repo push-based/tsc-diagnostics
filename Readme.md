@@ -296,7 +296,7 @@ npx tsc-diagnostics list --tsconfig ./tsconfig.json
 
 `<name>` is the target folder's name, or the value of `-n/--name`.
 
-Each run gets its own timestamped folder, which holds both the diagnostics reports and the trace files. With `-o/--output-base` or the `TSD_OUTPUT` environment variable, the CLI creates the `ts-diagnostics/` folder there instead of in the target root. With `--output-dir <path>`, the timestamped folder is created directly in `<path>`.
+Each run gets its own timestamped folder, which holds both the diagnostics reports and the trace files. When a run starts in the same second as an earlier run into the same place, its folder gets a suffix: `YYYY-MM-DDTHH-MM-SS_2`, `_3`, and so on, so folder names and report paths still sort chronologically. With `-o/--output-base` or the `TSD_OUTPUT` environment variable, the CLI creates the `ts-diagnostics/` folder there instead of in the target root. With `--output-dir <path>`, the timestamped folder is created directly in `<path>`.
 
 ### Output format
 

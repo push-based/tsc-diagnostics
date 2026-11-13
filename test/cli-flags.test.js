@@ -261,3 +261,59 @@ describe("diagnostics --output-dir", () => {
         onlyReport(path.join(outputBase, "ts-diagnostics"), "app-b-ts-diagnostics.json");
     });
 });
+
+describe("unique run folders", () => {
+    test("a run in the same second as an earlier one gets <timestamp>_2", () => {
+        const outputDir = freshOutputDir("same-second");
+        // Occupy the folder of every second the run could start in.
+        const now = Date.now();
+        const stamps = [];
+        for (let offset = -1; offset <= 30; offset += 1) {
+            const stamp = new Date(now + offset * 1000).toISOString().replace(/:/g, "-").replace(/\..+$/, "");
+            stamps.push(stamp);
+            fs.mkdirSync(path.join(outputDir, stamp), { recursive: true });
+            fs.writeFileSync(path.join(outputDir, stamp, "marker.txt"), stamp);
+        }
+        const result = diagnostics("packages/app-a", "--output-dir", outputDir);
+        assert.equal(result.status, 0, result.output);
+
+        const created = runFolders(outputDir).filter((folder) => !stamps.includes(folder));
+        assert.equal(created.length, 1, created.join(", "));
+        const [folder] = created;
+        assert.match(folder, /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d_2$/);
+        assert.ok(fs.existsSync(path.join(outputDir, folder, "app-a-ts-diagnostics.json")));
+        // The occupied folder was not written to.
+        const base = folder.replace(/_2$/, "");
+        assert.deepEqual(fs.readdirSync(path.join(outputDir, base)), ["marker.txt"]);
+        // Still sorts right after its own second and before the next one.
+        const sorted = runFolders(outputDir);
+        assert.equal(sorted[sorted.indexOf(base) + 1], folder);
+        // Full report paths sort the same way, with either separator.
+        for (const separator of ["/", "\\"]) {
+            const paths = [folder, base].map((name) => [outputDir, name, "app-a-ts-diagnostics.json"].join(separator));
+            assert.equal(paths.sort().at(-1), paths.find((file) => file.includes(folder)));
+        }
+    });
+
+    test("two runs with the same name started together get two folders", async () => {
+        const outputDir = freshOutputDir("parallel");
+        const results = await Promise.all([
+            diagnosticsAsync("packages/app-a", "-n", "same", "--note", "first", "--output-dir", outputDir),
+            diagnosticsAsync("packages/app-a", "-n", "same", "--note", "second", "--output-dir", outputDir),
+        ]);
+        for (const result of results) assert.equal(result.status, 0, result.output);
+        const folders = runFolders(outputDir);
+        assert.equal(folders.length, 2, folders.join(", "));
+        const notes = folders.map((folder) => readJson(path.join(outputDir, folder, "same-ts-diagnostics.json")).note);
+        assert.deepEqual(notes.sort(), ["first", "second"]);
+    });
+
+    test("two runs started back to back produce two folders", () => {
+        const outputDir = freshOutputDir("back-to-back");
+        for (let i = 0; i < 2; i += 1) {
+            const result = diagnostics("packages/app-a", "-n", "same", "--output-dir", outputDir);
+            assert.equal(result.status, 0, result.output);
+        }
+        assert.equal(runFolders(outputDir).length, 2);
+    });
+});
