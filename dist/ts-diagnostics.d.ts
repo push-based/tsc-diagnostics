@@ -6,10 +6,18 @@ export interface CliOptions {
     targetRoot: string;
     mode: DiagnosticMode;
     project?: string;
+    /** Report name; defaults to the target root's folder name. */
+    name?: string;
+    /** Free-text label stored in the JSON report. */
+    note?: string;
     typescriptPath?: string;
     trace: boolean;
     analyzeTrace: boolean;
     outputBase?: string;
+    /** Exact parent of the run folder: `<outputDir>/<timestamp>/`. */
+    outputDir?: string;
+    /** Node.js flags inserted before the compiler CLI path. */
+    nodeOptions: string[];
     build: boolean;
     reportFormat: ReportFormat | null;
     pretty: boolean;

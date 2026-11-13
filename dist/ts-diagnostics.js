@@ -31,12 +31,19 @@ Modes:
 
 Options:
   -m, --mode <mode>          Diagnostics mode to run
-  -p, --project <path>       Path to tsconfig.json, relative to target root
+  -p, --project <path>       Path to tsconfig.json: absolute, or relative to the target root
+  -n, --name <name>          Report name (default: the target root's folder name).
+                             Only with a single target root
+  --note <text>              Free-text label stored in the report (shown by compare)
   -f, --reportFormat <format> Format of the report to generate (default: html)
   --typescript <path>        Path to the TypeScript package or tsc entrypoint
   --trace                    Generate a TypeScript trace (automatically runs analyze-trace)
   --analyze-trace            Explicitly enable analyze-trace (enabled by default with --trace)
   -o, --output-base <path>   Parent directory for generated output (overrides TSD_OUTPUT env var)
+  --output-dir <path>        Write the run folder directly into <path>, without a
+                             ts-diagnostics/ folder (overrides TSD_OUTPUT; not with -o)
+  --node-options <flags>     Node.js flags for the compiler process, split on whitespace,
+                             e.g. "--max-old-space-size=8192"
   --build                    Run TypeScript in build mode
   --pretty                   Preserve pretty compiler output
   --fix                      Apply tsconfig performance fixes before diagnostics
@@ -45,9 +52,11 @@ Options:
 Environment Variables:
   TSD_OUTPUT  Parent directory for all reports (default: ./ts-diagnostics per project)
 
-Output (output-base defaults to the target root):
-  <output-base>/ts-diagnostics/<timestamp>/<target-name>-ts-diagnostics.json
-  <output-base>/ts-diagnostics/<timestamp>/<target-name>-ts-diagnostics.html
+Output (output-base defaults to the target root; <name> defaults to the target folder name):
+  <output-base>/ts-diagnostics/<timestamp>/<name>-ts-diagnostics.json
+  <output-base>/ts-diagnostics/<timestamp>/<name>-ts-diagnostics.html
+  With --output-dir: <output-dir>/<timestamp>/<name>-ts-diagnostics.json|html
+  A run that starts in the same second as an earlier one gets <timestamp>_2, _3, ...
 
 Examples:
   tsc-diagnostics diagnostics ./projects/test-lib-1 \\
@@ -73,6 +82,13 @@ Examples:
   tsc-diagnostics diagnostics "projects/test-*" --mode extendedDiagnostics
 
   tsc-diagnostics diagnostics "packages/*" -p tsconfig.prod.json --trace
+
+  tsc-diagnostics diagnostics ./libs/ui \\
+    -p /repo/libs/ui/tsconfig.lib.json \\
+    --name ui-lib \\
+    --note "skipLibCheck on" \\
+    --output-dir /repo/dist/tsc-diagnostics/libs/ui \\
+    --node-options "--max-old-space-size=8192"
 `.trim());
 }
 function requireValue(args, index, option) {
@@ -96,6 +112,21 @@ function parseReportFormat(value) {
     }
     throw new Error(`Invalid report format "${value}". ` +
         'Expected "html".');
+}
+function parseName(value, option) {
+    if (value === undefined) {
+        throw new Error(`Missing value for ${option}`);
+    }
+    if (value.trim() === "") {
+        throw new Error(`${option} must not be empty.`);
+    }
+    if (/[\\/]/.test(value)) {
+        throw new Error(`Invalid ${option} "${value}": the name must not contain "/" or "\\".`);
+    }
+    return value;
+}
+function parseNodeOptions(value) {
+    return value.split(/\s+/).filter(Boolean);
 }
 function parseArgs(argv) {
     if (argv.length === 0 ||
@@ -124,6 +155,7 @@ function parseArgs(argv) {
         build: false,
         pretty: false,
         fix: false,
+        nodeOptions: [],
         extraArgs,
     };
     for (let index = 1; index < ownArgs.length; index += 1) {
@@ -136,6 +168,13 @@ function parseArgs(argv) {
             case "-p":
             case "--project":
                 options.project = requireValue(ownArgs, ++index, argument);
+                break;
+            case "-n":
+            case "--name":
+                options.name = parseName(ownArgs[++index], argument);
+                break;
+            case "--note":
+                options.note = requireValue(ownArgs, ++index, argument);
                 break;
             case "-f":
             case "--reportFormat":
@@ -153,6 +192,12 @@ function parseArgs(argv) {
             case "-o":
             case "--output-base":
                 options.outputBase = (0, node_path_1.resolve)(requireValue(ownArgs, ++index, argument));
+                break;
+            case "--output-dir":
+                options.outputDir = (0, node_path_1.resolve)(requireValue(ownArgs, ++index, argument));
+                break;
+            case "--node-options":
+                options.nodeOptions.push(...parseNodeOptions(requireValue(ownArgs, ++index, argument)));
                 break;
             case "--build":
                 options.build = true;
@@ -177,8 +222,13 @@ function parseArgs(argv) {
     if (options.trace && !options.analyzeTrace) {
         options.analyzeTrace = true;
     }
-    // Apply environment variable for output path if not provided via CLI
-    if (!options.outputBase && TSD_OUTPUT) {
+    if (options.outputDir && options.outputBase) {
+        throw new Error("--output-dir and -o/--output-base cannot be combined. " +
+            "Use --output-dir for <dir>/<timestamp>/, or -o for <dir>/ts-diagnostics/<timestamp>/.");
+    }
+    // Apply environment variable for output path if not provided via CLI.
+    // --output-dir wins over TSD_OUTPUT.
+    if (!options.outputBase && !options.outputDir && TSD_OUTPUT) {
         options.outputBase = (0, node_path_1.isAbsolute)(TSD_OUTPUT)
             ? TSD_OUTPUT
             : (0, node_path_1.resolve)(node_process_1.default.cwd(), TSD_OUTPUT);
@@ -343,6 +393,36 @@ function buildDateStamp(date) {
         .replace(/:/g, "-")
         .replace(/\..+$/, "");
 }
+/**
+ * Creates and returns a new run folder `<base>/<stamp>`. When that folder
+ * exists already (a run started in the same second), it uses
+ * `<stamp>_2`, `<stamp>_3`, ... instead, so two runs never share a folder.
+ * Creating the folder without `recursive` fails when it exists, which also
+ * keeps concurrent processes apart.
+ *
+ * The separator is `_` because it sorts after `/` and `\`: both the folder
+ * names and full report paths (`<stamp>/x.json` before `<stamp>_2/x.json`)
+ * then sort chronologically as strings. A `-` would sort before `/`.
+ */
+async function createRunDirectory(baseDirectory, stamp) {
+    await (0, promises_1.mkdir)(baseDirectory, { recursive: true });
+    for (let attempt = 1;; attempt += 1) {
+        const runDirectory = (0, node_path_1.resolve)(baseDirectory, attempt === 1 ? stamp : `${stamp}_${attempt}`);
+        try {
+            await (0, promises_1.mkdir)(runDirectory);
+            return runDirectory;
+        }
+        catch (error) {
+            if (error.code !== "EEXIST") {
+                throw error;
+            }
+        }
+    }
+}
+/** The report name: `--name`, or the target root's folder name. */
+function reportName(options) {
+    return options.name ?? (0, node_path_1.basename)(options.targetRoot);
+}
 async function runTraceAnalysis(tracePath, targetRoot) {
     return new Promise((resolveAnalysis, rejectAnalysis) => {
         const child = (0, node_child_process_1.spawn)("npx", [
@@ -386,18 +466,17 @@ async function runTraceAnalysis(tracePath, targetRoot) {
 }
 async function runDiagnostics(options, typescriptCliPath, tracePath) {
     const compilerArgs = buildCompilerArguments(options, tracePath);
+    // Built once, so the recorded command is exactly what is spawned.
     const command = [
         node_process_1.default.execPath,
+        ...options.nodeOptions,
         typescriptCliPath,
         ...compilerArgs,
     ];
     const startedAt = new Date();
     const startedTime = node_process_1.default.hrtime.bigint();
     return new Promise((resolveRun, reject) => {
-        const child = (0, node_child_process_1.spawn)(node_process_1.default.execPath, [
-            typescriptCliPath,
-            ...compilerArgs,
-        ], {
+        const child = (0, node_child_process_1.spawn)(command[0], command.slice(1), {
             cwd: options.targetRoot,
             env: {
                 ...node_process_1.default.env,
@@ -446,8 +525,9 @@ async function runDiagnostics(options, typescriptCliPath, tracePath) {
                     schemaVersion: 1,
                     mode: options.mode,
                     targetRoot: options.targetRoot,
-                    targetName: (0, node_path_1.basename)(options.targetRoot),
+                    targetName: reportName(options),
                     ...(options.project && options.project !== 'tsconfig.lib.json' ? { project: options.project } : {}),
+                    ...(options.note !== undefined ? { note: options.note } : {}),
                     generatedAt: finishedAt.toISOString(),
                     command,
                     cwd: options.targetRoot,
@@ -492,24 +572,21 @@ function describeCompilerFailure(result) {
  */
 async function runDiagnosticsCli(args) {
     const options = parseArgs(args);
-    const targetName = (0, node_path_1.basename)(options.targetRoot);
+    const targetName = reportName(options);
     const typescriptCliPath = findTypeScriptCli(options);
-    const baseOutputDirectory = (0, node_path_1.resolve)(options.outputBase ?? options.targetRoot, `ts-diagnostics`);
-    const runStamp = buildDateStamp(new Date());
-    const runOutputDirectory = (0, node_path_1.resolve)(baseOutputDirectory, runStamp);
-    const tracePathForRun = options.trace
-        ? runOutputDirectory
-        : undefined;
+    const baseOutputDirectory = options.outputDir ??
+        (0, node_path_1.resolve)(options.outputBase ?? options.targetRoot, `ts-diagnostics`);
     const runOptions = {
         ...options,
         trace: options.trace,
     };
-    if (options.analyzeTrace && !tracePathForRun) {
+    if (options.analyzeTrace && !options.trace) {
         throw new Error("--analyze-trace requires --trace flag.");
     }
-    await (0, promises_1.mkdir)(runOutputDirectory, {
-        recursive: true,
-    });
+    const runOutputDirectory = await createRunDirectory(baseOutputDirectory, buildDateStamp(new Date()));
+    const tracePathForRun = options.trace
+        ? runOutputDirectory
+        : undefined;
     let fixReport;
     if (options.fix) {
         console.log("\nAuditing and applying tsconfig fixes before diagnostics...\n");
@@ -628,6 +705,15 @@ async function runDiagnosticsMultiCli(args) {
         throw new Error("The first argument must be one or more project root(s).");
     }
     const optionArgs = argv.slice(argIndex);
+    // Every project would get the same report name. Only options before `--`
+    // count; after it, arguments belong to the compiler.
+    const separatorIndex = optionArgs.indexOf("--");
+    const ownOptionArgs = separatorIndex >= 0 ? optionArgs.slice(0, separatorIndex) : optionArgs;
+    if (targetRoots.length > 1 &&
+        (ownOptionArgs.includes("-n") || ownOptionArgs.includes("--name"))) {
+        throw new Error(`-n/--name needs exactly one target root, but ${targetRoots.length} were given ` +
+            `(${targetRoots.join(", ")}). Run each project separately to name its report.`);
+    }
     // Single project: run normally (with the expanded path, not the raw pattern)
     // and pass tsc's exit code through.
     if (targetRoots.length === 1) {

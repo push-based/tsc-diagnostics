@@ -198,12 +198,22 @@ function runTime(report) {
     return Number.isNaN(time) ? -Infinity : time;
 }
 /**
+ * The `-p` tsconfig as shown in labels: as given, or relative to the target
+ * root when it was given as an absolute path.
+ */
+function projectLabel(report) {
+    const project = report.project ?? "";
+    if (!(0, node_path_1.isAbsolute)(project) || !report.targetRoot)
+        return project;
+    return (0, node_path_1.relative)(report.targetRoot, project).split(node_path_1.sep).join("/") || project;
+}
+/**
  * Row names for the summary table: `targetName` (plus the `-p` tsconfig),
  * or the root folder relative to the current directory when several
  * projects share that name.
  */
 function tableNames(reports) {
-    const withProject = (name, report) => report.project ? `${name}/${report.project}` : name;
+    const withProject = (name, report) => report.project ? `${name}/${projectLabel(report)}` : name;
     const names = reports.map((report) => withProject(report.targetName, report));
     const counts = new Map();
     for (const name of names)

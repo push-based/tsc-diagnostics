@@ -27,6 +27,8 @@ export interface DiagnosticsResult {
     targetRoot: string;
     targetName: string;
     project?: string;
+    /** Free-text label given with `--note`, e.g. the option a sweep changed. */
+    note?: string;
     generatedAt: string;
     command: string[];
     cwd: string;
