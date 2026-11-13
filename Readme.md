@@ -86,6 +86,7 @@ npx tsc-diagnostics diagnostics <target-root...> [options] [-- <extra tsc args>]
 | `-m, --mode <mode>` | Diagnostics mode: `diagnostics` or `extendedDiagnostics` (default: `diagnostics`) |
 | `-p, --project <path>` | Path to `tsconfig.json`, relative to target root |
 | `-n, --name <name>` | Report name, used for `targetName` in the JSON and for the file names (default: the target root's folder name). Must not contain `/` or `\`. Only allowed with exactly one target root. |
+| `--note <text>` | Free-text label stored as `note` in the JSON report. Shown in the detail report and by [`compare`](#compare). |
 | `-f, --reportFormat <format>` | Report format: `html` (default: `html`) |
 | `--typescript <path>` | Path to the TypeScript package or tsc entrypoint |
 | `--trace` | Generate a TypeScript trace and run analyze-trace on it |
@@ -308,6 +309,7 @@ Each JSON file contains a `DiagnosticsResult` object:
   "targetRoot": "/absolute/path/to/project",
   "targetName": "project-name",
   "project": "tsconfig.json",
+  "note": "skipLibCheck on",
   "generatedAt": "2026-07-11T16:35:46.123Z",
   "command": ["node", "/path/to/tsc", "--project", "tsconfig.json", "--diagnostics", "--pretty", "false"],
   "cwd": "/absolute/path/to/project",

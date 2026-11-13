@@ -164,6 +164,57 @@ describe("diagnostics -n/--name", () => {
     });
 });
 
+describe("diagnostics --note", () => {
+    test("stores the note in the JSON report", () => {
+        const outputDir = freshOutputDir("note");
+        const result = diagnostics("packages/app-a", "--note", "skipLibCheck on", "--output-dir", outputDir);
+        assert.equal(result.status, 0, result.output);
+        assert.equal(readJson(onlyReport(outputDir, "app-a-ts-diagnostics.json")).note, "skipLibCheck on");
+    });
+
+    test("leaves `note` out of the JSON without --note", () => {
+        const outputDir = freshOutputDir("no-note");
+        const result = diagnostics("packages/app-a", "--output-dir", outputDir);
+        assert.equal(result.status, 0, result.output);
+        assert.equal("note" in readJson(onlyReport(outputDir, "app-a-ts-diagnostics.json")), false);
+    });
+
+    test("the detail report shows the note, escaped", () => {
+        const outputDir = freshOutputDir("note-html");
+        const note = '</script><img src=x onerror=alert(1)> & co';
+        const result = diagnostics("packages/app-a", "--note", note, "--output-dir", outputDir);
+        assert.equal(result.status, 0, result.output);
+        const htmlFile = onlyReport(outputDir, "app-a-ts-diagnostics.html");
+        assert.equal(fs.readFileSync(htmlFile, "utf8").includes("</script><img"), false);
+        const metadata = renderReportPage(htmlFile)("#metadata").innerHTML;
+        assert.match(metadata, />Note</);
+        assert.ok(metadata.includes("&lt;/script&gt;&lt;img src=x onerror=alert(1)&gt; &amp; co"), metadata);
+        assert.equal(metadata.includes("<img"), false);
+    });
+
+    test("the detail report has no Note row without --note", () => {
+        const outputDir = freshOutputDir("note-html-none");
+        const result = diagnostics("packages/app-a", "--output-dir", outputDir);
+        assert.equal(result.status, 0, result.output);
+        const metadata = renderReportPage(onlyReport(outputDir, "app-a-ts-diagnostics.html"))("#metadata").innerHTML;
+        assert.doesNotMatch(metadata, />Note</);
+    });
+
+    test("compare shows the notes of two runs", () => {
+        const outputDirs = ["note-compare-a", "note-compare-b"].map(freshOutputDir);
+        for (const [index, note] of ["baseline run", "variant run"].entries()) {
+            const result = diagnostics("packages/app-a", "--note", note, "--output-dir", outputDirs[index]);
+            assert.equal(result.status, 0, result.output);
+        }
+        const compareOut = path.join(ws.root, "out", "note-compare-report");
+        const result = ws.run(cli, ["compare", ...outputDirs, "-o", compareOut]);
+        assert.equal(result.status, 0, result.output);
+        const html = fs.readFileSync(path.join(compareOut, fs.readdirSync(compareOut).find((f) => f.endsWith(".html"))), "utf8");
+        assert.ok(html.includes("baseline run"));
+        assert.ok(html.includes("variant run"));
+    });
+});
+
 describe("diagnostics --output-dir", () => {
     test("writes <dir>/<timestamp>/ without a ts-diagnostics folder", () => {
         fs.rmSync(defaultBase("app-b"), { recursive: true, force: true });

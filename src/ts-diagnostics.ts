@@ -28,6 +28,8 @@ export interface CliOptions {
     project?: string;
     /** Report name; defaults to the target root's folder name. */
     name?: string;
+    /** Free-text label stored in the JSON report. */
+    note?: string;
     typescriptPath?: string;
     trace: boolean;
     analyzeTrace: boolean;
@@ -66,6 +68,7 @@ Options:
   -p, --project <path>       Path to tsconfig.json, relative to target root
   -n, --name <name>          Report name (default: the target root's folder name).
                              Only with a single target root
+  --note <text>              Free-text label stored in the report (shown by compare)
   -f, --reportFormat <format> Format of the report to generate (default: html)
   --typescript <path>        Path to the TypeScript package or tsc entrypoint
   --trace                    Generate a TypeScript trace (automatically runs analyze-trace)
@@ -236,6 +239,14 @@ function parseArgs(argv: string[]): CliOptions {
             case "-n":
             case "--name":
                 options.name = parseName(ownArgs[++index], argument);
+                break;
+
+            case "--note":
+                options.note = requireValue(
+                    ownArgs,
+                    ++index,
+                    argument,
+                );
                 break;
 
             case "-f":
@@ -767,6 +778,7 @@ async function runDiagnostics(
                             targetRoot: options.targetRoot,
                             targetName: reportName(options),
                             ...(options.project && options.project !== 'tsconfig.lib.json' ? { project: options.project } : {}),
+                            ...(options.note !== undefined ? { note: options.note } : {}),
                             generatedAt:
                                 finishedAt.toISOString(),
                             command,

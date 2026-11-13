@@ -1158,6 +1158,7 @@ function mountPlot(containerId, plot) {
         const generated = new Date(report.generatedAt);
         const metadata = [
             ["Target", report.targetName],
+            ...(report.note ? [["Note", report.note]] : []),
             ["Mode", report.mode],
             ["Exit code", String(report.exitCode)],
             ["Generated", generated.toLocaleString()],
