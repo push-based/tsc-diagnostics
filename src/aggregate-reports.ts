@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { readdir, stat, readFile, writeFile, mkdir } from "node:fs/promises";
-import { join, resolve, dirname, relative } from "node:path";
+import { join, resolve, dirname, relative, isAbsolute, sep } from "node:path";
 import process from "node:process";
 import { DiagnosticsResult, ParsedMetric } from "./diagnostic.types";
 import { expandGlobPattern, isGlobPattern } from "./glob";
@@ -225,13 +225,23 @@ function runTime(report: DiagnosticsResult): number {
 }
 
 /**
+ * The `-p` tsconfig as shown in labels: as given, or relative to the target
+ * root when it was given as an absolute path.
+ */
+function projectLabel(report: DiagnosticsResult): string {
+    const project = report.project ?? "";
+    if (!isAbsolute(project) || !report.targetRoot) return project;
+    return relative(report.targetRoot, project).split(sep).join("/") || project;
+}
+
+/**
  * Row names for the summary table: `targetName` (plus the `-p` tsconfig),
  * or the root folder relative to the current directory when several
  * projects share that name.
  */
 function tableNames(reports: DiagnosticsResult[]): string[] {
     const withProject = (name: string, report: DiagnosticsResult) =>
-        report.project ? `${name}/${report.project}` : name;
+        report.project ? `${name}/${projectLabel(report)}` : name;
     const names = reports.map((report) => withProject(report.targetName, report));
     const counts = new Map<string, number>();
     for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);

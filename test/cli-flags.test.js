@@ -359,3 +359,60 @@ describe("diagnostics --node-options", () => {
         assert.match(result.output, /Missing value for --node-options/);
     });
 });
+
+describe("diagnostics with an absolute -p", () => {
+    // The target root is resolved from the real current directory, so the
+    // absolute -p must use the real path too (macOS: /var -> /private/var).
+    const realRoot = fs.realpathSync(ws.root);
+    const absoluteProject = path.join(realRoot, "packages", "app-a", "tsconfig.custom.json");
+    const outsideProject = path.join(realRoot, "shared", "tsconfig.app-a.json");
+
+    test("compiles and keeps -p as given in the JSON", () => {
+        const outputDir = freshOutputDir("absolute-p");
+        const result = diagnostics("packages/app-a", "-p", absoluteProject, "--output-dir", outputDir);
+        assert.equal(result.status, 0, result.output);
+        const report = readJson(onlyReport(outputDir, "app-a-ts-diagnostics.json"));
+        assert.equal(report.exitCode, 0);
+        assert.equal(report.project, absoluteProject);
+        assert.ok(report.command.includes(absoluteProject));
+        assert.ok(report.metrics.files.value > 0);
+    });
+
+    test("aggregate shows a label relative to the target root", () => {
+        const outputDir = freshOutputDir("absolute-p-aggregate");
+        for (const project of [absoluteProject, outsideProject]) {
+            const result = diagnostics("packages/app-a", "-p", project, "--output-dir", outputDir);
+            assert.equal(result.status, 0, result.output);
+        }
+        const { result, html } = ws.aggregate(outputDir);
+        assert.match(result.stdout, /app-a\/tsconfig\.custom\.json/);
+        assert.match(result.stdout, /app-a\/\.\.\/\.\.\/shared\/tsconfig\.app-a\.json/);
+        assert.doesNotMatch(result.stdout, /app-a\/\//);
+
+        // The HTML report builds its labels in the page script.
+        const source = html.match(/function projectLabel\(report\) \{[\s\S]*?\n\}\n/)[0];
+        const projectLabel = vm.runInNewContext(`(${source.replace(/^function projectLabel/, "function")})`);
+        const targetRoot = path.join(realRoot, "packages", "app-a");
+        assert.equal(projectLabel({ targetRoot, project: absoluteProject }), "tsconfig.custom.json");
+        assert.equal(projectLabel({ targetRoot, project: outsideProject }), "../../shared/tsconfig.app-a.json");
+        assert.equal(projectLabel({ targetRoot, project: "tsconfig.json" }), "tsconfig.json");
+        assert.equal(
+            projectLabel({ targetRoot: "C:\\repo\\libs\\ui", project: "c:\\repo\\libs\\ui\\tsconfig.lib.json" }),
+            "tsconfig.lib.json",
+        );
+        assert.equal(
+            projectLabel({ targetRoot: "/repo/libs/ui", project: "/repo/tsconfig.base.json" }),
+            "../../tsconfig.base.json",
+        );
+    });
+});
+
+describe("diagnostics --help", () => {
+    test("lists every new flag", () => {
+        const { stdout } = ws.run(cli, ["diagnostics", "--help"]);
+        for (const flag of ["-n, --name <name>", "--note <text>", "--output-dir <path>", "--node-options <flags>"]) {
+            assert.ok(stdout.includes(flag), flag);
+        }
+        assert.match(stdout, /-p, --project <path>\s+Path to tsconfig\.json: absolute, or relative to the target root/);
+    });
+});

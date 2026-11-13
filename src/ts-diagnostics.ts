@@ -67,7 +67,7 @@ Modes:
 
 Options:
   -m, --mode <mode>          Diagnostics mode to run
-  -p, --project <path>       Path to tsconfig.json, relative to target root
+  -p, --project <path>       Path to tsconfig.json: absolute, or relative to the target root
   -n, --name <name>          Report name (default: the target root's folder name).
                              Only with a single target root
   --note <text>              Free-text label stored in the report (shown by compare)
@@ -118,6 +118,13 @@ Examples:
   tsc-diagnostics diagnostics "projects/test-*" --mode extendedDiagnostics
 
   tsc-diagnostics diagnostics "packages/*" -p tsconfig.prod.json --trace
+
+  tsc-diagnostics diagnostics ./libs/ui \\
+    -p /repo/libs/ui/tsconfig.lib.json \\
+    --name ui-lib \\
+    --note "skipLibCheck on" \\
+    --output-dir /repo/dist/tsc-diagnostics/libs/ui \\
+    --node-options "--max-old-space-size=8192"
 `.trim());
 }
 

@@ -84,7 +84,7 @@ npx tsc-diagnostics diagnostics <target-root...> [options] [-- <extra tsc args>]
 | Option | Description |
 |--------|-------------|
 | `-m, --mode <mode>` | Diagnostics mode: `diagnostics` or `extendedDiagnostics` (default: `diagnostics`) |
-| `-p, --project <path>` | Path to `tsconfig.json`, relative to target root |
+| `-p, --project <path>` | Path to `tsconfig.json`: an absolute path, or a path relative to the target root. Passed to tsc unchanged, with the target root as working directory. |
 | `-n, --name <name>` | Report name, used for `targetName` in the JSON and for the file names (default: the target root's folder name). Must not contain `/` or `\`. Only allowed with exactly one target root. |
 | `--note <text>` | Free-text label stored as `note` in the JSON report. Shown in the detail report and by [`compare`](#compare). |
 | `-f, --reportFormat <format>` | Report format: `html` (default: `html`) |
@@ -127,6 +127,16 @@ npx tsc-diagnostics diagnostics "projects/*" --trace --fix
 export TSD_OUTPUT=./reports
 npx tsc-diagnostics diagnostics projects/lib-1 projects/lib-2 --mode extendedDiagnostics
 # All output: ./reports/ts-diagnostics/<timestamp>/
+
+# Name the report, label the run, choose the exact output folder,
+# and give the compiler more memory
+npx tsc-diagnostics diagnostics libs/ui \
+  -p "$PWD/libs/ui/tsconfig.lib.json" \
+  --name ui-lib \
+  --note "skipLibCheck on" \
+  --output-dir dist/tsc-diagnostics/libs/ui \
+  --node-options "--max-old-space-size=8192"
+# Output: dist/tsc-diagnostics/libs/ui/<timestamp>/ui-lib-ts-diagnostics.json
 ```
 
 When you pass more than one project, the CLI prints progress lines such as `[1/5] project-path...`. It ends with a summary such as `Total: 5 | ✓ Success: 4 | ✗ Failed: 1`, followed by each failed project and the reason, for example `• packages/app: TypeScript exited with code 2 (3 compile errors)`. Each project gets its own report folder.
