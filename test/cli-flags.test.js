@@ -390,7 +390,8 @@ describe("diagnostics with an absolute -p", () => {
         assert.doesNotMatch(result.stdout, /app-a\/\//);
 
         // The HTML report builds its labels in the page script.
-        const source = html.match(/function projectLabel\(report\) \{[\s\S]*?\n\}\n/)[0];
+        // The layout has CRLF line endings when Git checks it out on Windows.
+        const source = html.match(/function projectLabel\(report\) \{[\s\S]*?\r?\n\}\r?\n/)[0];
         const projectLabel = vm.runInNewContext(`(${source.replace(/^function projectLabel/, "function")})`);
         const targetRoot = path.join(realRoot, "packages", "app-a");
         assert.equal(projectLabel({ targetRoot, project: absoluteProject }), "tsconfig.custom.json");
