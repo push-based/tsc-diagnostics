@@ -2,9 +2,18 @@
 
 import { isAbsolute, resolve } from "node:path";
 import process from "node:process";
-import { DiagnosticsResult } from "./diagnostic.types";
+import type { CompilerAdapter } from "./adapter.types";
+import { loadAdapter } from "./adapters/load";
+import { tscAdapter } from "./adapters/tsc";
+import { DiagnosticMode, DiagnosticsResult } from "./diagnostic.types";
 import { expandGlobPattern, isGlobPattern } from "./glob";
-import { describeCompilerFailure, runDiagnostics } from "./run-diagnostics";
+import {
+    compilerLabel,
+    describeCompilerFailure,
+    ReportFormat,
+    runDiagnostics,
+    validateReportName,
+} from "./run-diagnostics";
 
 export { parseDiagnostics } from "./parse-diagnostics";
 export { renderReport } from "./render-report";
@@ -12,8 +21,8 @@ export type { RenderOptions } from "./render-report";
 
 const TSD_OUTPUT = process.env.TSD_OUTPUT;
 
-export type DiagnosticMode = "diagnostics" | "extendedDiagnostics";
-export type ReportFormat = "html";
+export type { DiagnosticMode } from "./diagnostic.types";
+export type { ReportFormat } from "./run-diagnostics";
 
 export interface CliOptions {
     targetRoot: string;
@@ -36,13 +45,17 @@ export interface CliOptions {
     pretty: boolean;
     fix: boolean;
     extraArgs: string[];
+    /** `--compiler`: "tsc", or an adapter package name or path. */
+    compiler: string;
+    /** Values of the flags the compiler adapter declared, keyed by option name. */
+    adapterOptions: Record<string, string | boolean>;
 }
 
 function printUsage(): void {
     console.log(`
 Usage:
   tsc-diagnostics diagnostics <target-root...> [options]
-    [-- <extra tsc args>]
+    [-- <extra compiler args>]
 
 Modes:
   diagnostics
@@ -56,6 +69,10 @@ Options:
   --note <text>              Free-text label stored in the report (shown by compare)
   -f, --reportFormat <format> Format of the report to generate (default: html)
   --typescript <path>        Path to the TypeScript package or tsc entrypoint
+  --compiler <name|module>   Compiler adapter (default: tsc). Tries the package
+                             @push-based/tsc-diagnostics-<name>, then <name> as a
+                             package, then as a path, all from the current directory.
+                             The adapter can add its own options
   --trace                    Generate a TypeScript trace (automatically runs analyze-trace)
   --analyze-trace            Explicitly enable analyze-trace (enabled by default with --trace)
   -o, --output-base <path>   Parent directory for generated output (overrides TSD_OUTPUT env var)
@@ -155,24 +172,67 @@ function parseName(value: string | undefined, option: string): string {
         throw new Error(`Missing value for ${option}`);
     }
 
-    if (value.trim() === "") {
-        throw new Error(`${option} must not be empty.`);
-    }
-
-    if (/[\\/]/.test(value)) {
-        throw new Error(
-            `Invalid ${option} "${value}": the name must not contain "/" or "\\".`,
-        );
-    }
-
-    return value;
+    return validateReportName(value, option);
 }
 
 function parseNodeOptions(value: string): string[] {
     return value.split(/\s+/).filter(Boolean);
 }
 
-function parseArgs(argv: string[]): CliOptions {
+/** Core flags that take a value; the pre-scan for `--compiler` skips their values. */
+const VALUE_OPTIONS = new Set([
+    "-m", "--mode",
+    "-p", "--project",
+    "-n", "--name",
+    "--note",
+    "-f", "--reportFormat",
+    "--typescript",
+    "-o", "--output-base",
+    "--output-dir",
+    "--node-options",
+    "--compiler",
+]);
+
+/**
+ * First pass over the options (everything before `--`): returns the value of
+ * `--compiler`, so the adapter can be loaded before its own flags are parsed.
+ */
+export function findCompilerArgument(optionArgs: string[]): string {
+    const separatorIndex = optionArgs.indexOf("--");
+    const ownArgs = separatorIndex >= 0 ? optionArgs.slice(0, separatorIndex) : optionArgs;
+    let compiler = tscAdapter.name;
+
+    for (let index = 0; index < ownArgs.length; index += 1) {
+        const argument = ownArgs[index];
+
+        if (argument === "--compiler") {
+            compiler = requireValue(ownArgs, index + 1, argument);
+        }
+
+        if (VALUE_OPTIONS.has(argument)) {
+            index += 1;
+        }
+    }
+
+    return compiler;
+}
+
+function describeUnknownOption(argument: string, adapter: CompilerAdapter): string {
+    const declared = (adapter.options ?? []).map((option) => `--${option.name}`);
+
+    if (!argument.startsWith("--")) {
+        return `Unknown option: ${argument}`;
+    }
+
+    return (
+        `Unknown option: ${argument} ` +
+        (declared.length > 0
+            ? `(the "${adapter.name}" compiler adapter adds ${declared.join(", ")})`
+            : `(the "${adapter.name}" compiler adapter adds no options)`)
+    );
+}
+
+function parseArgs(argv: string[], adapter: CompilerAdapter = tscAdapter): CliOptions {
     if (
         argv.length === 0 ||
         argv.includes("-h") ||
@@ -214,7 +274,13 @@ function parseArgs(argv: string[]): CliOptions {
         fix: false,
         nodeOptions: [],
         extraArgs,
+        compiler: adapter.name,
+        adapterOptions: {},
     };
+
+    const adapterOptionSpecs = new Map(
+        (adapter.options ?? []).map((option) => [`--${option.name}`, option]),
+    );
 
     for (let index = 1; index < ownArgs.length; index += 1) {
         const argument = ownArgs[index];
@@ -305,8 +371,23 @@ function parseArgs(argv: string[]): CliOptions {
                 options.fix = true;
                 break;
 
-            default:
-                throw new Error(`Unknown option: ${argument}`);
+            case "--compiler":
+                // Read by findCompilerArgument; the adapter is already loaded.
+                requireValue(ownArgs, ++index, argument);
+                break;
+
+            default: {
+                const adapterOption = adapterOptionSpecs.get(argument);
+
+                if (!adapterOption) {
+                    throw new Error(describeUnknownOption(argument, adapter));
+                }
+
+                options.adapterOptions[adapterOption.name] =
+                    adapterOption.type === "boolean"
+                        ? true
+                        : requireValue(ownArgs, ++index, argument);
+            }
         }
     }
 
@@ -349,8 +430,19 @@ function parseArgs(argv: string[]): CliOptions {
  * Resolves with the result even when tsc fails (check `exitCode`); rejects
  * only when the run itself cannot happen.
  */
-export async function runDiagnosticsCli(args: string[]): Promise<DiagnosticsResult> {
-    return runDiagnostics(parseArgs(args));
+export async function runDiagnosticsCli(
+    args: string[],
+    adapter?: CompilerAdapter,
+): Promise<DiagnosticsResult> {
+    const compiler = adapter ?? await loadAdapter(findCompilerArgument(args.slice(1)));
+    const options = parseArgs(args, compiler);
+
+    const { result } = await runDiagnostics({
+        ...options,
+        compiler,
+    });
+
+    return result;
 }
 
 export async function runDiagnosticsMultiCli(args: string[]): Promise<void> {
@@ -417,10 +509,13 @@ export async function runDiagnosticsMultiCli(args: string[]): Promise<void> {
         );
     }
 
+    // The adapter is loaded once, before any project runs.
+    const adapter = await loadAdapter(findCompilerArgument(optionArgs));
+
     // Single project: run normally (with the expanded path, not the raw pattern)
-    // and pass tsc's exit code through.
+    // and pass the compiler's exit code through.
     if (targetRoots.length === 1) {
-        const result = await runDiagnosticsCli([targetRoots[0], ...optionArgs]);
+        const result = await runDiagnosticsCli([targetRoots[0], ...optionArgs], adapter);
         if (result.exitCode !== 0) {
             // null when tsc was killed by a signal
             process.exitCode = result.exitCode ?? 1;
@@ -442,7 +537,7 @@ export async function runDiagnosticsMultiCli(args: string[]): Promise<void> {
 
             // Build new args with this target
             const newArgs = [targetRoot, ...optionArgs];
-            const result = await runDiagnosticsCli(newArgs);
+            const result = await runDiagnosticsCli(newArgs, adapter);
 
             if (result.exitCode === 0) {
                 results.push({ project: targetRoot, success: true });
@@ -450,7 +545,7 @@ export async function runDiagnosticsMultiCli(args: string[]): Promise<void> {
                 results.push({
                     project: targetRoot,
                     success: false,
-                    error: `TypeScript ${describeCompilerFailure(result)}`,
+                    error: `${compilerLabel(result)} ${describeCompilerFailure(result)}`,
                 });
             }
         } catch (error) {

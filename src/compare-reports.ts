@@ -3,7 +3,7 @@
 import { readdir, stat, readFile, writeFile, mkdir } from "node:fs/promises";
 import { join, resolve, basename, dirname } from "node:path";
 import process from "node:process";
-import { DiagnosticsResult } from "./diagnostic.types";
+import { DiagnosticsResult, isSupportedSchemaVersion, SUPPORTED_SCHEMA_VERSIONS } from "./diagnostic.types";
 import { injectScriptData } from "./serialize-for-script";
 import { spliceMarkerBlock } from "./theme-splice";
 
@@ -123,7 +123,14 @@ async function loadReport(file: string): Promise<DiagnosticsResult | null> {
             "schemaVersion" in parsed &&
             "metrics" in parsed
         ) {
-            return parsed as DiagnosticsResult;
+            if (isSupportedSchemaVersion(parsed.schemaVersion)) {
+                return parsed as DiagnosticsResult;
+            }
+            console.warn(
+                `Skipping ${file}: report schemaVersion ${JSON.stringify(parsed.schemaVersion)} ` +
+                `is not supported (supported: ${SUPPORTED_SCHEMA_VERSIONS.join(", ")}).`,
+            );
+            return null;
         }
         console.warn(`Skipping invalid report: ${file}`);
     } catch (error) {

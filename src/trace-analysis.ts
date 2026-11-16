@@ -11,6 +11,7 @@ export interface TraceAnalysisResult {
 export async function runTraceAnalysis(
     tracePath: string,
     targetRoot: string,
+    echo = true,
 ): Promise<TraceAnalysisResult> {
     return new Promise<TraceAnalysisResult>(
         (resolveAnalysis, rejectAnalysis) => {
@@ -36,12 +37,12 @@ export async function runTraceAnalysis(
 
             child.stdout.on("data", (chunk: string) => {
                 stdout += chunk;
-                process.stdout.write(chunk);
+                if (echo) process.stdout.write(chunk);
             });
 
             child.stderr.on("data", (chunk: string) => {
                 stderr += chunk;
-                process.stderr.write(chunk);
+                if (echo) process.stderr.write(chunk);
             });
 
             child.once("error", rejectAnalysis);

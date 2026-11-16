@@ -3,7 +3,7 @@
 import { readdir, stat, readFile, writeFile, mkdir } from "node:fs/promises";
 import { join, resolve, dirname, relative, isAbsolute, sep } from "node:path";
 import process from "node:process";
-import { DiagnosticsResult, ParsedMetric } from "./diagnostic.types";
+import { DiagnosticsResult, ParsedMetric, reportCompiler, SUPPORTED_SCHEMA_VERSIONS, isSupportedSchemaVersion } from "./diagnostic.types";
 import { expandGlobPattern, isGlobPattern } from "./glob";
 import { injectScriptData } from "./serialize-for-script";
 import { spliceMarkerBlock } from "./theme-splice";
@@ -302,7 +302,14 @@ export async function runAggregateCli(args: string[]): Promise<void> {
             const parsed = JSON.parse(content);
 
             if (parsed && typeof parsed === "object" && "schemaVersion" in parsed && "metrics" in parsed) {
-                reports.push(parsed as DiagnosticsResult);
+                if (isSupportedSchemaVersion(parsed.schemaVersion)) {
+                    reports.push(parsed as DiagnosticsResult);
+                } else {
+                    console.warn(
+                        `Skipping ${file}: report schemaVersion ${JSON.stringify(parsed.schemaVersion)} ` +
+                        `is not supported (supported: ${SUPPORTED_SCHEMA_VERSIONS.join(", ")}).`,
+                    );
+                }
             } else {
                 console.warn(`Skipping invalid diagnostic report file: ${file}`);
             }
@@ -359,6 +366,7 @@ export async function runAggregateCli(args: string[]): Promise<void> {
         return {
             "Target Name": names[index],
             "Mode": r.mode,
+            "Compiler": reportCompiler(r),
             "Files": m.files?.value ?? "-",
             "Total Time (s)": formatTimeToSeconds(m.totalTime),
             "Check Time (s)": formatTimeToSeconds(m.checkTime),

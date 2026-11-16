@@ -1,10 +1,26 @@
 import { existsSync, statSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import process from "node:process";
-import type { CliOptions } from "../ts-diagnostics";
+import type { CompilerAdapter, CompilerContext } from "../adapter.types";
+import type { DiagnosticMode } from "../diagnostic.types";
 
+/** The options `buildCompilerArguments` reads. */
+export interface CompilerArgumentOptions {
+    mode: DiagnosticMode;
+    build: boolean;
+    /** The tsconfig path as the user gave it (relative to the target root, or absolute). */
+    project?: string;
+    pretty: boolean;
+    extraArgs: string[];
+}
+
+/**
+ * Finds the `tsc` entry point: `--typescript`, then the target root's
+ * `node_modules`, then the working directory's, then whatever
+ * `require.resolve` finds from either.
+ */
 export function findTypeScriptCli(
-    options: CliOptions,
+    options: Pick<CompilerContext, "targetRoot" | "typescriptPath">,
 ): string {
     const candidates: string[] = [];
 
@@ -100,8 +116,12 @@ export function findTypeScriptCli(
     return cliPath;
 }
 
+/**
+ * The arguments `tsc` gets for one run. Also passed to every Mode A adapter
+ * as `baseArgs`.
+ */
 export function buildCompilerArguments(
-    options: CliOptions,
+    options: CompilerArgumentOptions,
     tracePath?: string,
 ): string[] {
     const compilerArgs: string[] = [];
@@ -138,3 +158,12 @@ export function buildCompilerArguments(
 
     return compilerArgs;
 }
+
+/** The built-in adapter: runs the TypeScript compiler's `tsc` script. */
+export const tscAdapter: CompilerAdapter = {
+    name: "tsc",
+    supportsBuild: true,
+    supportsTrace: true,
+    resolveCli: (ctx) => findTypeScriptCli(ctx),
+    buildArgs: (_ctx, baseArgs) => baseArgs,
+};
