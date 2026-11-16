@@ -47,17 +47,6 @@ export type DiagnosticsMetrics =
     Partial<Record<KnownMetricKey, ParsedMetric>> &
     Record<string, ParsedMetric>;
 
-export interface CliOptions {
-    targetRoot: string;
-    mode: DiagnosticMode;
-    project?: string;
-    typescriptPath?: string;
-    outputBase?: string;
-    build: boolean;
-    pretty: boolean;
-    extraArgs: string[];
-}
-
 export interface DiagnosticsResult {
     schemaVersion: 1;
     mode: DiagnosticMode;
