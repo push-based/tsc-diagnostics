@@ -4,10 +4,18 @@
  * Importing this module has no side effects — the command-line interface
  * lives in `./cli` (the `tsc-diagnostics` bin).
  *
- * Exposes the compiler adapter interface, the shape of the JSON reports the CLI writes,
+ * Exposes `runDiagnostics` (the `diagnostics` command as a function), the
+ * compiler adapter interface, the shape of the JSON reports the CLI writes,
  * plus helpers that read those reports and return "issue ideas" worth
  * investigating.
  */
+export { runDiagnostics } from "./run-diagnostics";
+export type {
+    ReportFormat,
+    RunDiagnosticsOptions,
+    RunDiagnosticsResult,
+} from "./run-diagnostics";
+export { parseDiagnostics } from "./parse-diagnostics";
 export type {
     AdapterOptionSpec,
     CompilerAdapter,

@@ -687,7 +687,34 @@ npx tsc-diagnostics diagnostics ./packages/app --compiler ./tools/my-compiler-ad
 
 ## Programmatic API
 
-Besides the CLI, the package exports the [adapter](#adapters) types, the report types and helpers that turn a report into a list of issues worth investigating. Importing it has no side effects.
+Besides the CLI, the package exports `runDiagnostics`, the [adapter](#adapters) types, `parseDiagnostics`, the report types, and helpers that turn a report into a list of issues worth investigating. Importing it has no side effects.
+
+### `runDiagnostics(options)`
+
+Runs one project like the `diagnostics` command and writes the same reports. It never calls `process.exit` and never reads `process.argv`.
+
+```ts
+import { runDiagnostics } from "@push-based/tsc-diagnostics";
+
+const { result, files } = await runDiagnostics({
+  targetRoot: "libs/ui",
+  project: "tsconfig.lib.json",
+  mode: "extendedDiagnostics",
+  name: "ui-lib",
+  outputDir: "dist/tsc-diagnostics/libs/ui",
+  quiet: true,
+});
+
+if (result.exitCode !== 0) {
+  console.error(`Compile failed; report at ${files.html}`);
+}
+```
+
+The options match the command's flags: `targetRoot` (required), `mode`, `project`, `name`, `note`, `typescriptPath`, `trace`, `analyzeTrace` (default: the value of `trace`), `outputBase`, `outputDir`, `nodeOptions`, `build`, `pretty`, `fix`, `reportFormat` (`"html"` by default, `null` for JSON only), `extraArgs`, `compiler` (a name, a path, or a `CompilerAdapter` object) and `adapterOptions`. With `quiet: true` nothing is printed and the compiler's output is not copied to the console; only a failing adapter `teardown` is still reported on stderr. Unlike the CLI, `runDiagnostics` does not read `TSD_OUTPUT`.
+
+It resolves with `{ result, files: { outputDir, json, html?, traceAnalysis? } }` when the compiler ran, also when the compile failed: check `result.exitCode`. It rejects when the run cannot happen, for example with invalid options or a compiler that cannot be found.
+
+### Report helpers
 
 ```ts
 import { readFileSync } from "node:fs";

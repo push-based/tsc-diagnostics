@@ -483,3 +483,118 @@ describe("report schema versions 1 and 2", () => {
         assert.deepEqual(compared.reports.map((report) => report.schemaVersion), [1, 2]);
     });
 });
+
+describe("runDiagnostics API", () => {
+    /** Runs `body` (an async function of `api`) in a fresh Node process. */
+    function runApi(body, resultFile) {
+        const script = [
+            `const api = require(${JSON.stringify(dist)});`,
+            `(${body})(api).then(`,
+            `  (value) => require("node:fs").writeFileSync(${JSON.stringify(resultFile)}, JSON.stringify(value)),`,
+            `  (error) => require("node:fs").writeFileSync(${JSON.stringify(resultFile)}, JSON.stringify({ rejected: error.message })),`,
+            ");",
+        ].join("\n");
+        return run("-e", [script], { cwd: ws.root });
+    }
+
+    test("is exported with the adapter-related helpers", () => {
+        const api = require(dist);
+        assert.equal(typeof api.runDiagnostics, "function");
+        assert.equal(typeof api.parseDiagnostics, "function");
+    });
+
+    test("quiet: returns the result and existing file paths, and prints nothing", () => {
+        const resultFile = path.join(ws.root, "out", "api-quiet.json");
+        const outputDir = freshOutputDir("api-quiet");
+        const body = `async (api) => {
+            const { result, files } = await api.runDiagnostics({
+                targetRoot: "packages/app",
+                typescriptPath: ${JSON.stringify(typescriptPath)},
+                outputDir: ${JSON.stringify(outputDir)},
+                quiet: true,
+            });
+            return { result, files, exitCode: process.exitCode ?? null };
+        }`;
+        const child = runApi(body, resultFile);
+        assert.equal(child.status, 0, child.output);
+        assert.equal(child.stdout, "");
+        assert.equal(child.stderr, "");
+
+        const { result, files, exitCode } = readJson(resultFile);
+        assert.equal(exitCode, null);
+        assert.equal(result.compiler, "tsc");
+        assert.equal(result.schemaVersion, 2);
+        assert.equal(result.exitCode, 0);
+        assert.ok(result.metrics.files.value > 0);
+        assert.ok(fs.existsSync(files.json));
+        assert.ok(fs.existsSync(files.html));
+        assert.equal(path.dirname(files.json), files.outputDir);
+        assert.equal(path.dirname(files.outputDir), outputDir);
+        assert.deepEqual(readJson(files.json), result);
+    });
+
+    test("resolves on a failing compile and takes an adapter object", () => {
+        const resultFile = path.join(ws.root, "out", "api-object.json");
+        const body = `async (api) => {
+            const adapter = require(${JSON.stringify(modeB)});
+            const { result, files } = await api.runDiagnostics({
+                targetRoot: "packages/app",
+                compiler: adapter,
+                adapterOptions: { "fixture-fail": "compile" },
+                reportFormat: null,
+                outputDir: ${JSON.stringify(freshOutputDir("api-object"))},
+                quiet: true,
+            });
+            return { result, files, exitCode: process.exitCode ?? null };
+        }`;
+        const child = runApi(body, resultFile);
+        assert.equal(child.status, 0, child.output);
+        assert.equal(child.stdout, "");
+        const { result, files, exitCode } = readJson(resultFile);
+        assert.equal(exitCode, null);
+        assert.equal(result.exitCode, 2);
+        assert.equal(result.compiler, "fixture-mode-b");
+        assert.equal(files.html, undefined);
+        assert.ok(fs.existsSync(files.json));
+    });
+
+    test("rejects bad options before anything is written", () => {
+        const resultFile = path.join(ws.root, "out", "api-reject.json");
+        const outputDir = freshOutputDir("api-reject");
+        const body = `async (api) => api.runDiagnostics({
+            targetRoot: "packages/app",
+            adapterOptions: { "no-emit": true },
+            outputDir: ${JSON.stringify(outputDir)},
+            quiet: true,
+        })`;
+        const child = runApi(body, resultFile);
+        assert.equal(child.status, 0, child.output);
+        assert.deepEqual(readJson(resultFile), {
+            rejected: 'The "tsc" compiler adapter has no option "no-emit" (it declares no options).',
+        });
+        assert.equal(fs.existsSync(outputDir), false);
+    });
+
+    test("rejects when the compiler cannot be found and leaves no run folder", () => {
+        const resultFile = path.join(ws.root, "out", "api-no-tsc.json");
+        const outputDir = freshOutputDir("api-no-tsc");
+        const body = `async (api) => api.runDiagnostics({
+            targetRoot: "packages/app",
+            typescriptPath: "does-not-exist",
+            outputDir: ${JSON.stringify(outputDir)},
+            quiet: true,
+        })`;
+        // From a folder without node_modules, so no TypeScript is found.
+        const isolated = path.join(require("node:os").tmpdir(), `tsd-api-${process.pid}`);
+        fs.mkdirSync(isolated, { recursive: true });
+        try {
+            const script = `(${body})(require(${JSON.stringify(dist)})).catch((error) => { require("node:fs").writeFileSync(${JSON.stringify(resultFile)}, error.message); })`;
+            const child = run("-e", [script], { cwd: isolated });
+            assert.equal(child.status, 0, child.output);
+        } finally {
+            fs.rmSync(isolated, { recursive: true, force: true });
+        }
+        assert.match(fs.readFileSync(resultFile, "utf8"), /Could not find the TypeScript compiler/);
+        assert.deepEqual(fs.readdirSync(outputDir), []);
+    });
+});
