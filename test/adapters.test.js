@@ -4,6 +4,7 @@ const { after, describe, test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
 const {
     cli,
@@ -30,7 +31,16 @@ ws.createProject("lib", "export const other: number = 2;\n");
 const realRoot = fs.realpathSync(ws.root);
 
 // The Mode A fixture is loaded by a path relative to the working directory.
-const modeARelative = `.${path.sep}${path.relative(realRoot, modeA)}`;
+// That path points to a one-line module inside the workspace that re-exports
+// the fixture. A relative path straight to the fixture fails when the temp
+// folder and the repository are on different drives, as on Windows CI. The
+// fixture stays in the repository, where it can resolve `typescript`.
+fs.mkdirSync(path.join(ws.root, "adapters"), { recursive: true });
+fs.writeFileSync(
+    path.join(ws.root, "adapters", "mode-a.mjs"),
+    `export { default } from ${JSON.stringify(pathToFileURL(modeA).href)};\n`,
+);
+const modeARelative = `.${path.sep}${path.join("adapters", "mode-a.mjs")}`;
 
 let outputCounter = 0;
 
