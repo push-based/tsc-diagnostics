@@ -430,6 +430,8 @@
 
     <!-- SLOT_BELOW_HEADER: notice shown when tsc exited unsuccessfully -->
     <section id="compileFailureNotice" class="mb-6 hidden pb-card pb-card--bad" role="alert" style="background: rgba(215,0,51,.08);"></section>
+    <!-- notice listing the compiler adapter's warnings (report.warnings) -->
+    <section id="adapterWarnings" class="mb-6 hidden pb-card pb-card--mid" role="status"></section>
 
     <!-- SLOT_SUMMARY: summary-cards-toned.html -->
     <section id="summaryCards" class="grid grid-cols-2 gap-2 xl:grid-cols-4"></section>
@@ -895,6 +897,29 @@ function mountPlot(containerId, plot) {
     }
 
     // "exited with code 2 (3 compile errors)", or null when tsc succeeded.
+    // Reports without `compiler` (schema version 1) come from tsc.
+    function compilerLabel(report) {
+        return !report.compiler || report.compiler === "tsc" ? "TypeScript" : report.compiler;
+    }
+
+    function renderAdapterWarnings(report) {
+        const section = document.querySelector("#adapterWarnings");
+        const warnings = Array.isArray(report.warnings) ? report.warnings : [];
+        if (warnings.length === 0) {
+            section.classList.add("hidden");
+            section.replaceChildren();
+            return;
+        }
+        section.innerHTML = `
+          <div class="flex flex-wrap items-center gap-3">
+            <span class="pb-badge pb-badge--warn">Warning${warnings.length === 1 ? "" : "s"}</span>
+            <h2 style="font-size: var(--pb-font-size-h2); font-weight: var(--pb-font-weight-bold); color: var(--pb-text-inverse);">${escapeHtml(`The ${report.compiler ?? "tsc"} compiler adapter reported ${warnings.length === 1 ? "a problem" : `${warnings.length} problems`}`)}</h2>
+          </div>
+          <ul class="mt-3 list-disc pl-5 text-sm leading-6" style="color: var(--pb-text-inverse);">${warnings.map(warning => `<li>${escapeHtml(warning)}</li>`).join("")}</ul>
+        `;
+        section.classList.remove("hidden");
+    }
+
     function compileFailureSummary(report) {
         if (report.exitCode === 0) return null;
         const outcome = typeof report.exitCode === "number"
@@ -940,7 +965,7 @@ function mountPlot(containerId, plot) {
         notice.innerHTML = `
           <div class="flex flex-wrap items-center gap-3">
             <span class="pb-badge pb-badge--bad">Compile failed</span>
-            <h2 style="font-size: var(--pb-font-size-h2); font-weight: var(--pb-font-weight-bold); color: var(--pb-text-inverse);">TypeScript ${escapeHtml(summary)}</h2>
+            <h2 style="font-size: var(--pb-font-size-h2); font-weight: var(--pb-font-weight-bold); color: var(--pb-text-inverse);">${escapeHtml(`${compilerLabel(report)} ${summary}`)}</h2>
           </div>
           <p class="mt-2 text-sm leading-6" style="color: var(--pb-text-inverse);">The timings in this report come from a failing compile. Code that does not resolve is checked as <code class="pb-mono">any</code> and emit may be skipped, so the numbers can differ from a working build. Fix the errors and re-run before comparing results.</p>
           ${shown.length > 0 ? `<pre class="mt-3 overflow-x-auto rounded-xl p-3 text-xs leading-6" style="border: 1px solid var(--pb-panel-border); background: rgba(0,0,0,.25); color: var(--pb-text-inverse);">${shown.map(escapeHtml).join("\n")}</pre>` : ""}
@@ -1111,6 +1136,7 @@ function mountPlot(containerId, plot) {
         const failureSummary = compileFailureSummary(report);
         document.querySelector("#runKindLabel").textContent = failureSummary ? "a compiler run that failed" : "one clean compiler run";
         renderCompileFailureNotice(report);
+        renderAdapterWarnings(report);
 
         const cards = [
             {label: "Wall duration", value: `${report.durationMs.toFixed(1)} ms`, hint: "Process start to finish", tone: "info"},
@@ -1160,6 +1186,7 @@ function mountPlot(containerId, plot) {
             ["Target", report.targetName],
             ...(report.note ? [["Note", report.note]] : []),
             ["Mode", report.mode],
+            ["Compiler", report.compiler ?? "tsc"],
             ["Exit code", String(report.exitCode)],
             ["Generated", generated.toLocaleString()],
             ["Working directory", report.cwd],
@@ -1197,7 +1224,7 @@ function mountPlot(containerId, plot) {
 
         document.querySelector("#footerTimestamp").textContent = generated.toLocaleString();
         document.querySelector("#copyButton").onclick = async event => {
-            const summary = `${report.targetName}: ${report.durationMs.toFixed(1)} ms wall, ${((m.totalTime?.value ?? 0) * 1000).toFixed(0)} ms compiler, ${((m.checkTime?.value ?? 0) * 1000).toFixed(0)} ms check, ${((m.memoryUsed?.value ?? 0) / 1024).toFixed(1)} MiB, ${m.files?.value ?? 0} files.${failureSummary ? ` Compile failed: TypeScript ${failureSummary}.` : ""}`;
+            const summary = `${report.targetName}: ${report.durationMs.toFixed(1)} ms wall, ${((m.totalTime?.value ?? 0) * 1000).toFixed(0)} ms compiler, ${((m.checkTime?.value ?? 0) * 1000).toFixed(0)} ms check, ${((m.memoryUsed?.value ?? 0) / 1024).toFixed(1)} MiB, ${m.files?.value ?? 0} files.${failureSummary ? ` Compile failed: ${compilerLabel(report)} ${failureSummary}.` : ""}`;
             await navigator.clipboard.writeText(summary);
             const button = event.currentTarget;
             const original = button.textContent;

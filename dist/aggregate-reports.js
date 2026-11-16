@@ -8,6 +8,7 @@ exports.runAggregateCli = runAggregateCli;
 const promises_1 = require("node:fs/promises");
 const node_path_1 = require("node:path");
 const node_process_1 = __importDefault(require("node:process"));
+const diagnostic_types_1 = require("./diagnostic.types");
 const glob_1 = require("./glob");
 const serialize_for_script_1 = require("./serialize-for-script");
 const theme_splice_1 = require("./theme-splice");
@@ -268,7 +269,13 @@ async function runAggregateCli(args) {
             const content = await (0, promises_1.readFile)(file, "utf8");
             const parsed = JSON.parse(content);
             if (parsed && typeof parsed === "object" && "schemaVersion" in parsed && "metrics" in parsed) {
-                reports.push(parsed);
+                if ((0, diagnostic_types_1.isSupportedSchemaVersion)(parsed.schemaVersion)) {
+                    reports.push(parsed);
+                }
+                else {
+                    console.warn(`Skipping ${file}: report schemaVersion ${JSON.stringify(parsed.schemaVersion)} ` +
+                        `is not supported (supported: ${diagnostic_types_1.SUPPORTED_SCHEMA_VERSIONS.join(", ")}).`);
+                }
             }
             else {
                 console.warn(`Skipping invalid diagnostic report file: ${file}`);
@@ -317,6 +324,7 @@ async function runAggregateCli(args) {
         return {
             "Target Name": names[index],
             "Mode": r.mode,
+            "Compiler": (0, diagnostic_types_1.reportCompiler)(r),
             "Files": m.files?.value ?? "-",
             "Total Time (s)": formatTimeToSeconds(m.totalTime),
             "Check Time (s)": formatTimeToSeconds(m.checkTime),
