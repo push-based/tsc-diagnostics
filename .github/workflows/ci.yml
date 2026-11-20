@@ -66,3 +66,61 @@ jobs:
         run: |
           cd ..
           npx --yes ./push-based-tsc-diagnostics-*.tgz --help
+
+  angular:
+    name: Angular adapter (compiler-cli ${{ matrix.angular }}, TypeScript ${{ matrix.typescript }}, ${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # compiler-cli 22 needs TypeScript 6.0 and Node ^22.22.3 || ^24.15.0.
+          - { angular: 22, typescript: "~6.0.3", node: 22, os: ubuntu-latest }
+          - { angular: 22, typescript: "~6.0.3", node: 24, os: ubuntu-latest }
+          - { angular: 22, typescript: "~6.0.3", node: 24, os: windows-latest }
+          # compiler-cli 21 needs TypeScript >=5.9 <6.1 and runs on Node 20.19+.
+          - { angular: 21, typescript: "~5.9.3", node: 20, os: ubuntu-latest }
+          - { angular: 21, typescript: "~5.9.3", node: 22, os: ubuntu-latest }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - run: npm ci
+
+      # The adapter tests run the root CLI from dist/.
+      - run: npm run build
+
+      - name: Install compiler-cli ${{ matrix.angular }} and TypeScript ${{ matrix.typescript }}
+        working-directory: packages/angular
+        run: >-
+          npm install --no-save
+          @angular/compiler-cli@${{ matrix.angular }}
+          @angular/compiler@${{ matrix.angular }}
+          @angular/core@${{ matrix.angular }}
+          typescript@${{ matrix.typescript }}
+
+      - name: Show the versions the fixture resolves
+        working-directory: packages/angular/test/fixtures/lib
+        run: |
+          node -e '
+            const { createRequire } = require("node:module");
+            const fromFixture = createRequire(process.cwd() + "/noop.js");
+            const cli = fromFixture.resolve("@angular/compiler-cli/package.json");
+            console.log("compiler-cli", require(cli).version);
+            console.log("typescript (from compiler-cli)", createRequire(cli)("typescript/package.json").version);
+          '
+
+      - run: npm test
+        working-directory: packages/angular
+
+      - name: Check the package can be published
+        if: runner.os == 'Linux' && matrix.angular == 22 && matrix.node == 24
+        working-directory: packages/angular
+        run: npm publish --dry-run --ignore-scripts
