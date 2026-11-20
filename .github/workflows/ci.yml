@@ -92,21 +92,23 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
 
-      - run: npm ci
+      # Resolve the adapter's dev dependencies for this row without the
+      # lockfile, which pins compiler-cli 22 with a nested typescript@6.0.
+      # npm 10 keeps that nested copy under compiler-cli 21 (which accepts
+      # it) even after `npm install typescript@5.9`, so a locked install
+      # would test TypeScript 6.0 in the 5.9 rows. Edits this checkout only.
+      - name: Install compiler-cli ${{ matrix.angular }} and TypeScript ${{ matrix.typescript }}
+        run: |
+          npm pkg set --workspace packages/angular \
+            "devDependencies.@angular/compiler-cli=^${{ matrix.angular }}.0.0" \
+            "devDependencies.@angular/compiler=^${{ matrix.angular }}.0.0" \
+            "devDependencies.@angular/core=^${{ matrix.angular }}.0.0" \
+            "devDependencies.typescript=${{ matrix.typescript }}"
+          rm package-lock.json
+          npm install --no-audit --no-fund
 
       # The adapter tests run the root CLI from dist/.
       - run: npm run build
-
-      # An explicit install into the workspace (it edits package.json and the
-      # lockfile of this checkout only). `npm install --no-save` keeps the
-      # locked nested typescript@6.0, which compiler-cli 21 also accepts.
-      - name: Install compiler-cli ${{ matrix.angular }} and TypeScript ${{ matrix.typescript }}
-        run: >-
-          npm install --no-audit --no-fund --workspace packages/angular
-          @angular/compiler-cli@${{ matrix.angular }}
-          @angular/compiler@${{ matrix.angular }}
-          @angular/core@${{ matrix.angular }}
-          typescript@${{ matrix.typescript }}
 
       - name: Check the versions the fixture resolves
         working-directory: packages/angular/test/fixtures/lib
