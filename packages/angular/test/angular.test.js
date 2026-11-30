@@ -157,6 +157,31 @@ describe("diagnostics --compiler <angular adapter>", () => {
         assert.deepEqual(leftoverEmitDirs(), []);
     });
 
+    test("angularCompilerOptions.extendedDiagnostics configures the extended template checks", () => {
+        // Angular's option shares its name with TypeScript's boolean
+        // `extendedDiagnostics`; the runner must leave the object alone.
+        const byDefault = diagnostics(["--no-emit", "-p", "tsconfig.extended-check.json"]);
+        assert.equal(byDefault.status, 0, byDefault.stdout + byDefault.stderr);
+        assert.match(byDefault.report.stdout, /warning NG8101/);
+
+        const suppressed = diagnostics(["--no-emit", "-p", "tsconfig.extended-check-suppressed.json"]);
+        assert.equal(suppressed.status, 0, suppressed.stdout + suppressed.stderr);
+        assert.doesNotMatch(suppressed.report.stdout, /NG8101/);
+
+        const asError = diagnostics(["--no-emit", "-p", "tsconfig.extended-check-error.json"]);
+        assert.notEqual(asError.status, 0);
+        assert.equal(asError.report.exitCode, 1);
+        assert.match(asError.report.stdout, /error NG8101/);
+
+        // The statistics do not depend on the setting, also with the
+        // TypeScript-style extended statistics requested.
+        const extended = diagnostics(["--no-emit", "--mode", "extendedDiagnostics", "-p", "tsconfig.extended-check-suppressed.json"]);
+        assert.equal(extended.status, 0, extended.stdout + extended.stderr);
+        assert.doesNotMatch(extended.report.stdout, /NG8101/);
+        assert.ok(metricValue(extended.report, "files") > 0);
+        assert.equal(extended.report.warnings, undefined);
+    });
+
     test("the runner's version line is on stderr and is not a metric", () => {
         const run = diagnostics([]);
 

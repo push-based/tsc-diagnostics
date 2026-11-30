@@ -367,8 +367,16 @@ async function main(): Promise<void> {
         ...config.options,
         // compiler-cli adds a "Time for diagnostics" message when this is on.
         diagnostics: false,
-        extendedDiagnostics: false,
     };
+
+    // The name is shared: TypeScript's `extendedDiagnostics` is a boolean
+    // (statistics, which this runner prints itself), Angular's is an object
+    // in angularCompilerOptions that configures the extended template checks
+    // (`{ checks, defaultCategory }`). readConfiguration puts both into one
+    // options bag, so only the boolean is switched off.
+    if (typeof options.extendedDiagnostics === "boolean") {
+        options.extendedDiagnostics = false;
+    }
 
     if (args.noEmit) {
         options.noEmit = true;
