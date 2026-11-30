@@ -712,6 +712,45 @@ Limits:
 - Arguments after `--` are rejected. Set compiler options in the tsconfig instead.
 - The `diagnostics` and `extendedDiagnostics` options of the tsconfig are ignored; `--mode` decides what is printed.
 
+### Diagnosing what a build compiles: `tsc-diagnostics-angular dump`
+
+For Angular libraries and applications, the tsconfig on disk is not what the build compiles. ng-packagr, `@angular/build` and Nx change options and root files in memory before they create the Angular program: ng-packagr compiles each entry point separately with its own `rootDir`, `paths` to the other entry points' output, `flatModuleId` and more; `@angular/build` turns off `outDir` and declarations and adds resolve conditions. The adapter compiles one tsconfig, so it needs a file with the options the build really used. The `dump` command of the adapter package writes one:
+
+```bash
+npx tsc-diagnostics-angular dump --out-dir dist/tsconfig-dumps -- npx ng-packagr -p projects/my-lib/ng-package.json
+npx tsc-diagnostics diagnostics projects/my-lib --compiler angular -p dist/tsconfig-dumps/projects/my-lib/src/tsconfig.diagnose.json
+```
+
+How it works: the build command runs with `--require <preload>` added to `NODE_OPTIONS` (what is already there is kept). The preload, `@push-based/tsc-diagnostics-angular/dump-preload`, wraps the methods of the public `NgtscProgram` class of `@angular/compiler-cli`, which every Angular builder creates once per compilation. The first call on each program writes that program's options and root files. It runs in every Node.js process and worker thread of the build, does not change `node_modules` and does not depend on builder internals.
+
+Layout: one file per compilation, `<out-dir>/<folder relative to the current directory>/tsconfig.diagnose.json`. The folder is the entry point's `rootDir` for libraries (one file per entry point, secondary entry points included) and the tsconfig's folder for everything else. A tsconfig that Nx generates under `tmp/<project root>/build/` is mapped back to `<project root>`.
+
+```json
+{
+  "_entryPoint": "@my/lib",
+  "_tsconfig": "/repo/projects/my-lib/tsconfig.lib.json",
+  "_generatedAt": "2026-11-30T12:00:00.000Z",
+  "_dumpedBy": "@push-based/tsc-diagnostics-angular 1.1.0",
+  "compilerOptions": { "...": "TypeScript options, as `tsc --showConfig` writes them" },
+  "angularCompilerOptions": { "...": "every other option of the program" },
+  "files": ["/repo/projects/my-lib/src/public-api.ts"]
+}
+```
+
+- Paths are absolute, so a dump works wherever it is stored. `paths` targets are made absolute too when there is no `baseUrl` (they resolve against the tsconfig that declared them, not the dump).
+- Root files that do not exist on disk (type-check shims, the flat module index) are left out; the compiler adds them again.
+- When the build sets neither `rootDir` nor `outDir` (`@angular/build` reads the tsconfig with `outDir` unset), the dump gets `rootDir` set to the folder that holds the program's sources. Otherwise TypeScript 6 would take the dump's own folder as `rootDir` once the adapter sets its temporary `outDir`, and fail with TS6059. Application dumps therefore have a `rootDir` and no `outDir`.
+
+The command:
+
+- `--out-dir <dir>` (required) is the output root. `--json` prints the list of dumps as JSON on stdout (`path`, `entryPoint`, `tsconfig`, `files`, `programFiles`, …) and sends the build's own stdout to stderr.
+- The build command after `--` runs without a shell, with your console attached. On Windows, run a tool's script with `node` (`node node_modules/ng-packagr/src/cli/main.js …`) rather than a `.cmd` shim such as `npx`.
+- The exit code is the build's. When the build succeeds but nothing was dumped, the command fails and names the usual causes: the build was served from a cache (for Nx, add `--skip-nx-cache`), or `@angular/compiler-cli` cannot be resolved from the current directory (run it from the workspace root).
+- The preload can be used without the command: set `TSD_DUMP_DIR` to the output root and add `--require <path>` to `NODE_OPTIONS`, with the path from `node -p "require.resolve('@push-based/tsc-diagnostics-angular/dump-preload')"`. `TSD_DUMP_ROOT` changes the folder the layout is relative to (default: each process's current directory).
+- From code: `import { dump } from "@push-based/tsc-diagnostics-angular"`, then `await dump({ outDir, command: ["node", "build.js"], cwd, env })` returns `{ exitCode, files, warnings }`. It does not fail when nothing was dumped.
+
+What a dump does not capture: the builder's own compiler host (ng-packagr's and `@angular/build`'s caching hosts, in-memory stylesheet processing and resource loading) and incremental state from earlier builds. The timings come from the adapter compiling the dump cold, not from the build. Options the builder adds for itself are written as found (for example `incremental` with a `tsBuildInfoFile` in the builder's cache, or `@angular/build`'s `customConditions`); the adapter moves `tsBuildInfoFile` into its temporary folder. Internal options whose names start with `_` are left out.
+
 Requirements: `@angular/compiler-cli` 19 or newer and a TypeScript version it supports, both installed in the project. The Node.js version has to satisfy the installed Angular version: Angular 22 needs Node.js `^22.22.3 || ^24.15.0`, Angular 21 runs on Node.js 20.19 and newer. The adapter package is published to npm only; it cannot be installed from GitHub.
 
 ## Programmatic API
