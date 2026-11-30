@@ -206,16 +206,19 @@ function calculateSummaryStats(reports: DiagnosticsResult[]): SummaryStats {
 }
 
 /**
- * Identifies the project a report was run on: its root folder plus the `-p`
- * tsconfig, when one was given. `targetName` is only the folder's basename,
- * so it is not unique (`apps/web` and `libs/web` are both "web").
+ * Identifies the project a report was run on: its root folder, the `-p`
+ * tsconfig when one was given, and the report name. The name alone is not
+ * unique (`apps/web` and `libs/web` are both "web"), but runs of one
+ * tsconfig under different `--name` values are different projects. Reports
+ * without `--name` (and all 1.0.0 reports) are named after the root folder,
+ * so for them the name adds nothing.
  */
 function projectKey(report: DiagnosticsResult): string {
     const root = report.targetRoot || report.targetName;
     // `-p` is relative to the root; resolving it makes `./tsconfig.json`
     // and `tsconfig.json` the same project.
     const project = report.project ? resolve(root, report.project) : "";
-    return JSON.stringify([root, project]);
+    return JSON.stringify([root, project, report.targetName]);
 }
 
 /** When the run finished, in ms since the epoch; -Infinity when unknown. */

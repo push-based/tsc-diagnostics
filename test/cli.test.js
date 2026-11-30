@@ -379,6 +379,37 @@ describe("aggregate command", () => {
         assert.deepEqual(htmlReportLabels(html, aggregated.reports), ["app", "app/./tsconfig.prod.json"]);
     });
 
+    test("runs of one tsconfig with different --name values are separate projects", () => {
+        const root = path.join(workspace, "named", "app");
+        const dir = "named/app/ts-diagnostics";
+        const project = "tsconfig.diagnose.json";
+        writeReport(`${dir}/1`, { schemaVersion: 2, targetRoot: root, targetName: "app-esm", project, generatedAt: "2026-01-01T10:00:00.000Z", files: 1, seconds: 1 });
+        writeReport(`${dir}/2`, { schemaVersion: 2, targetRoot: root, targetName: "app-cjs", project, generatedAt: "2026-01-02T10:00:00.000Z", files: 2, seconds: 2 });
+        writeReport(`${dir}/3`, { schemaVersion: 2, targetRoot: root, targetName: "app-esm", project, generatedAt: "2026-01-03T10:00:00.000Z", files: 3, seconds: 3 });
+
+        const { result, aggregated } = aggregate(dir);
+        assert.equal(result.status, 0, result.output);
+        assert.match(result.output, /Deduplication: 3 reports => 2 unique projects/);
+        assert.deepEqual(
+            aggregated.reports.map((r) => [r.targetName, r.generatedAt]),
+            [["app-cjs", "2026-01-02T10:00:00.000Z"], ["app-esm", "2026-01-03T10:00:00.000Z"]],
+        );
+    });
+
+    test("version 1 reports of one project are still grouped by root and -p", () => {
+        // 1.0.0 had no --name: targetName is always the root folder's name.
+        const root = path.join(workspace, "legacy", "app");
+        const dir = "legacy/app/ts-diagnostics";
+        writeReport(`${dir}/1`, { targetRoot: root, project: "tsconfig.prod.json", generatedAt: "2026-01-01T10:00:00.000Z", files: 1, seconds: 1 });
+        writeReport(`${dir}/2`, { targetRoot: root, project: "./tsconfig.prod.json", generatedAt: "2026-01-02T10:00:00.000Z", files: 2, seconds: 2 });
+
+        const { result, aggregated } = aggregate(dir);
+        assert.equal(result.status, 0, result.output);
+        assert.deepEqual(aggregated.reports.map((r) => [r.schemaVersion, r.targetName]), [[1, "app"]]);
+        assert.equal(aggregated.reports[0].generatedAt, "2026-01-02T10:00:00.000Z");
+        assert.match(result.output, /Deduplication: 2 reports => 1 unique projects/);
+    });
+
     test("the HTML report labels same-named projects distinctly", () => {
         const template = fs.readFileSync(path.join(dist, "theme", "layouts", "list-layout.html"), "utf8");
         const labels = htmlReportLabels(template, [
