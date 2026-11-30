@@ -84,7 +84,7 @@ npx tsc-diagnostics diagnostics <target-root...> [options] [-- <extra compiler a
 | Option | Description |
 |--------|-------------|
 | `-m, --mode <mode>` | Diagnostics mode: `diagnostics` or `extendedDiagnostics` (default: `diagnostics`) |
-| `-p, --project <path>` | Path to `tsconfig.json`: an absolute path, or a path relative to the target root. Passed to tsc unchanged, with the target root as working directory. |
+| `-p, --project <path>` | Path to `tsconfig.json`: an absolute path, or a path relative to the target root. Passed to tsc unchanged, with the target root as working directory. A relative path that does not exist in the target root but does exist from the current directory is taken from the current directory and passed as an absolute path, so a path relative to a workspace root also works. |
 | `-n, --name <name>` | Report name, used for `targetName` in the JSON and for the file names (default: the target root's folder name). Must not contain `/` or `\`. Only allowed with exactly one target root. |
 | `--note <text>` | Free-text label stored as `note` in the JSON report. Shown in the detail report and by [`compare`](#compare). |
 | `-f, --reportFormat <format>` | Report format: `html` (default: `html`) |
@@ -622,7 +622,7 @@ interface CompilerRunOutput {
 - **One context per run.** Core passes the same `ctx` object to every method in a run, so an adapter can keep per-run state in a `WeakMap` keyed by it.
 - **Call order:** `resolveCli` (Mode A) → `--fix` → `setup` → compile (`buildArgs` and the spawn, or `run`) → metrics → `validate` → trace analysis → reports → `teardown`. `resolveCli` comes first, so a compiler that cannot be found stops the run before `--fix` changes any tsconfig.
 - **`teardown` always runs** once the run has started, also when `resolveCli`, `setup` or the compile throws. An error from `teardown` is printed as a warning and does not replace the run's own result or error.
-- **`baseArgs`** are the arguments `tsc` would get: `--project <path>` or `--build [<path>]`, `--diagnostics` or `--extendedDiagnostics`, `--pretty <bool>`, `--generateTrace <dir>` with `--trace`, then the extra arguments. The `-p` value in them is the path as the user gave it; `ctx.project` is the absolute path.
+- **`baseArgs`** are the arguments `tsc` would get: `--project <path>` or `--build [<path>]`, `--diagnostics` or `--extendedDiagnostics`, `--pretty <bool>`, `--generateTrace <dir>` with `--trace`, then the extra arguments. The `-p` value in them is the path as the user gave it (or the absolute path, when it was found from the current directory and not in the target root); `ctx.project` is the absolute path.
 - **Adapter options.** Each declared option becomes a flag of `diagnostics`; a flag that neither core nor the active adapter declares is still an error. Values are in `ctx.adapterOptions` under the declared `name` (`"no-emit"`, not `noEmit`). Boolean options are always present (`false` unless given); string options only when given. An option may not reuse a name `diagnostics` already has (`mode`, `project`, `trace`, `compiler`, …).
 - **A failing compile is not an error.** Return a non-zero `exitCode`; the reports are written and the CLI exits with that code. Throw only when the compile could not run at all.
 

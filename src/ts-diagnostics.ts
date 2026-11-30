@@ -64,6 +64,7 @@ Modes:
 Options:
   -m, --mode <mode>          Diagnostics mode to run
   -p, --project <path>       Path to tsconfig.json: absolute, or relative to the target root
+                             (or to the current directory, when the target root has no such file)
   -n, --name <name>          Report name (default: the target root's folder name).
                              Only with a single target root
   --note <text>              Free-text label stored in the report (shown by compare)

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, rmdir, writeFile } from "node:fs/promises";
-import { basename, resolve } from "node:path";
+import { basename, isAbsolute, resolve } from "node:path";
 import process from "node:process";
 import type {
     CompilerAdapter,
@@ -25,7 +25,11 @@ export interface RunDiagnosticsOptions {
     targetRoot: string;
     /** Default: `"diagnostics"`. */
     mode?: DiagnosticMode;
-    /** tsconfig path: absolute, or relative to `targetRoot` (`-p`). */
+    /**
+     * tsconfig path (`-p`): absolute, or relative to `targetRoot`. A relative
+     * path that does not exist there but does exist from `process.cwd()` is
+     * taken from `process.cwd()`.
+     */
     project?: string;
     /** Report name (`-n`); default: the target root's folder name. */
     name?: string;
@@ -329,6 +333,30 @@ export async function resolveCompiler(compiler: RunDiagnosticsOptions["compiler"
  * `parseDiagnostics(stdout + stderr)` → `validate` → trace analysis →
  * reports → `teardown` (always, once the run folder exists).
  */
+/**
+ * The `-p` value to run with. The compiler runs in the target root, so a
+ * relative path is resolved from there and passed on as given. Callers that
+ * run from a workspace root (task runners, scripts) often pass a path
+ * relative to that root instead: when the target root has no such file but
+ * the current directory does, that file's absolute path is used.
+ */
+function resolveProjectOption(
+    project: string | undefined,
+    targetRoot: string,
+): string | undefined {
+    if (project === undefined || isAbsolute(project)) {
+        return project;
+    }
+
+    if (existsSync(resolve(targetRoot, project))) {
+        return project;
+    }
+
+    const fromCurrentDirectory = resolve(process.cwd(), project);
+
+    return existsSync(fromCurrentDirectory) ? fromCurrentDirectory : project;
+}
+
 export async function runDiagnostics(
     runOptions: RunDiagnosticsOptions,
 ): Promise<RunDiagnosticsResult> {
@@ -345,6 +373,12 @@ export async function runDiagnostics(
     };
 
     const targetRoot = resolve(runOptions.targetRoot);
+    const project = resolveProjectOption(runOptions.project, targetRoot);
+
+    if (project !== runOptions.project) {
+        log(`Project: ${project} (not found in the target root, taken from the current directory)`);
+    }
+
     const mode = runOptions.mode ?? "diagnostics";
     const trace = runOptions.trace ?? false;
     const analyzeTrace = runOptions.analyzeTrace ?? trace;
@@ -417,8 +451,8 @@ export async function runDiagnostics(
     // One context per run, passed as the same instance to every adapter hook.
     const ctx: CompilerContext = {
         targetRoot,
-        ...(runOptions.project !== undefined
-            ? { project: resolve(targetRoot, runOptions.project) }
+        ...(project !== undefined
+            ? { project: resolve(targetRoot, project) }
             : {}),
         mode,
         build,
@@ -487,7 +521,7 @@ export async function runDiagnostics(
         } else {
             // The arguments tsc would get; the user's -p is passed as given.
             const baseArgs = buildCompilerArguments(
-                { mode, build, project: runOptions.project, pretty, extraArgs },
+                { mode, build, project, pretty, extraArgs },
                 tracePathForRun,
             );
             const args = adapter.buildArgs ? adapter.buildArgs(ctx, baseArgs) : baseArgs;
@@ -527,7 +561,7 @@ export async function runDiagnostics(
             mode,
             targetRoot,
             targetName,
-            ...(runOptions.project && runOptions.project !== 'tsconfig.lib.json' ? { project: runOptions.project } : {}),
+            ...(project && project !== 'tsconfig.lib.json' ? { project } : {}),
             ...(runOptions.note !== undefined ? { note: runOptions.note } : {}),
             generatedAt:
                 finishedAt.toISOString(),
