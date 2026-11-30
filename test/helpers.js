@@ -180,7 +180,42 @@ function renderReportPage(htmlFile) {
     return element;
 }
 
+/**
+ * Writes a stand-in `npx` into `binDir` that prints `line` and then its own
+ * arguments on a second line. On Windows it is `npx.cmd`, which only starts
+ * through a shell, like the real one.
+ */
+function writeFakeNpx(binDir, line) {
+    fs.mkdirSync(binDir, { recursive: true });
+    if (process.platform === "win32") {
+        fs.writeFileSync(path.join(binDir, "npx.cmd"), `@echo off\r\necho ${line}\r\necho %*\r\n`);
+    } else {
+        fs.writeFileSync(path.join(binDir, "npx"), `#!/bin/sh\necho ${line}\necho "$@"\n`, { mode: 0o755 });
+    }
+}
+
+/**
+ * A copy of `env` (default: process.env) without TSD_OUTPUT and with `dir`
+ * first on PATH. Windows spells the variable `Path`; every spelling is
+ * replaced by a single `PATH`.
+ */
+function envWithPathFirst(dir, env = process.env) {
+    const result = {};
+    let current = "";
+    for (const [key, value] of Object.entries(env)) {
+        if (key.toUpperCase() === "PATH") {
+            current = value ?? "";
+        } else if (key !== "TSD_OUTPUT") {
+            result[key] = value;
+        }
+    }
+    result.PATH = current ? `${dir}${path.delimiter}${current}` : dir;
+    return result;
+}
+
 module.exports = {
+    writeFakeNpx,
+    envWithPathFirst,
     repoRoot,
     dist,
     cli,

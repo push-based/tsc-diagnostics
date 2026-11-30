@@ -13,6 +13,8 @@ const {
     removeTempFolders,
     createWorkspace,
     renderReportPage,
+    writeFakeNpx,
+    envWithPathFirst,
 } = require("./helpers");
 
 after(removeTempFolders);
@@ -89,20 +91,19 @@ describe("diagnostics -n/--name", () => {
         assert.equal(fs.readdirSync(folder).some((file) => file.startsWith("app-a-")), false);
     });
 
-    // analyze-trace runs through `npx`; a stand-in on PATH keeps the test
-    // offline. Spawning `npx` without a shell does not work on Windows yet.
-    test("names the trace analysis file", { skip: process.platform === "win32" && "npx is spawned without a shell" }, () => {
+    // analyze-trace is not installed here; with --allow-npx a stand-in `npx`
+    // on PATH keeps the test offline.
+    test("names the trace analysis file", () => {
         const outputDir = freshOutputDir("name-trace");
         const bin = path.join(ws.root, "fake-bin");
-        fs.mkdirSync(bin, { recursive: true });
-        fs.writeFileSync(path.join(bin, "npx"), "#!/bin/sh\necho fake analyze-trace\n", { mode: 0o755 });
+        writeFakeNpx(bin, "fake analyze-trace");
         const result = ws.run(cli, [
-            "diagnostics", "packages/app-a", "-n", "custom", "--trace",
+            "diagnostics", "packages/app-a", "-n", "custom", "--trace", "--allow-npx",
             "--output-dir", outputDir, "--typescript", typescriptPath,
-        ], { env: { ...process.env, TSD_OUTPUT: "", PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
+        ], { env: envWithPathFirst(bin) });
         assert.equal(result.status, 0, result.output);
         const folder = path.dirname(onlyReport(outputDir, "custom-ts-diagnostics.json"));
-        assert.equal(fs.readFileSync(path.join(folder, "custom-trace-analysis.txt"), "utf8").trim(), "fake analyze-trace");
+        assert.match(fs.readFileSync(path.join(folder, "custom-trace-analysis.txt"), "utf8"), /^fake analyze-trace\r?$/m);
         assert.ok(fs.existsSync(path.join(folder, "trace.json")));
     });
 

@@ -13,7 +13,12 @@ import { buildCompilerArguments, tscAdapter } from "./adapters/tsc";
 import { DiagnosticMode, DiagnosticsResult } from "./diagnostic.types";
 import { parseDiagnostics } from "./parse-diagnostics";
 import { renderReport } from "./render-report";
-import { runTraceAnalysis } from "./trace-analysis";
+import {
+    missingTraceAnalyzerWarning,
+    resolveTraceAnalyzer,
+    runTraceAnalysis,
+    traceAnalysisFoundNothing,
+} from "./trace-analysis";
 import { auditTsconfigSettings, applyTsconfigFixes, printFixReport } from "./tsconfig-checks";
 import { findCompileErrors } from "./utils/metric-utils";
 
@@ -41,6 +46,12 @@ export interface RunDiagnosticsOptions {
     trace?: boolean;
     /** Run analyze-trace on the trace. Default: the value of `trace`. */
     analyzeTrace?: boolean;
+    /**
+     * When `@typescript/analyze-trace` is not installed, download and run it
+     * with `npx` (`--allow-npx`). Without it the analysis is skipped with a
+     * warning.
+     */
+    allowNpx?: boolean;
     /** Reports go to `<outputBase>/ts-diagnostics/<timestamp>/` (`-o`). */
     outputBase?: string;
     /** Reports go to `<outputDir>/<timestamp>/` (`--output-dir`). Not with `outputBase`. */
@@ -544,10 +555,25 @@ export async function runDiagnostics(
             .filter(Boolean)
             .join("\n");
 
-        const warnings = adapter.validate?.(ctx, output) ?? [];
+        const warnings = [...(adapter.validate?.(ctx, output) ?? [])];
 
         for (const warning of warnings) {
             warn(`Warning: ${warning}`);
+        }
+
+        const analyzer = analyzeTrace && tracePathForRun
+            ? resolveTraceAnalyzer({
+                tracePath: tracePathForRun,
+                cwd: targetRoot,
+                searchFrom: [targetRoot, process.cwd()],
+                allowNpx: runOptions.allowNpx ?? false,
+            })
+            : undefined;
+
+        if (analyzeTrace && tracePathForRun && !analyzer) {
+            const warning = missingTraceAnalyzerWarning();
+            warn(`Warning: ${warning}`);
+            warnings.push(warning);
         }
 
         const traceFiles: string[] | undefined =
@@ -578,7 +604,7 @@ export async function runDiagnostics(
                 parseDiagnostics(
                     compilerOutput,
                 ),
-            ...(warnings.length > 0 ? { warnings: [...warnings] } : {}),
+            ...(warnings.length > 0 ? { warnings } : {}),
             stdout: output.stdout,
             stderr: output.stderr,
             ...(traceFiles && { traceFiles }),
@@ -587,9 +613,9 @@ export async function runDiagnostics(
         let traceAnalysis: TraceAnalysisData | undefined;
         let traceAnalysisFile: string | undefined;
 
-        if (analyzeTrace && tracePathForRun) {
+        if (analyzer && tracePathForRun) {
             log(
-                `\nRunning analyze-trace for:\n${tracePathForRun}`,
+                `\nRunning analyze-trace${analyzer.source === "npx" ? " (npx)" : ""} for:\n${tracePathForRun}`,
             );
 
             const analysisOutputPath = resolve(
@@ -599,8 +625,7 @@ export async function runDiagnostics(
 
             try {
                 const analysisResult = await runTraceAnalysis(
-                    tracePathForRun,
-                    targetRoot,
+                    analyzer,
                     !quiet,
                 );
 
@@ -624,20 +649,19 @@ export async function runDiagnostics(
                     `Trace analysis written to:\n${analysisOutputPath}`,
                 );
 
-                if (analysisResult.exitCode !== 0) {
+                if (traceAnalysisFoundNothing(analysisResult)) {
+                    log("analyze-trace found no hot spots.");
+                } else if (analysisResult.exitCode !== 0) {
                     warn(
-                        `analyze-trace exited with code ${String(analysisResult.exitCode)}.`,
+                        analysisResult.signal
+                            ? `analyze-trace was stopped by ${analysisResult.signal}.`
+                            : `analyze-trace exited with code ${String(analysisResult.exitCode)}.`,
                     );
                 }
             } catch (error) {
                 traceAnalysis = {
                     tracePath: tracePathForRun,
-                    command: [
-                        "npx",
-                        "--yes",
-                        "@typescript/analyze-trace",
-                        tracePathForRun,
-                    ],
+                    command: [...analyzer.command],
                     exitCode: null,
                     signal: null,
                     output: "",
