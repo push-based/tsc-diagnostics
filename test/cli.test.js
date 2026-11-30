@@ -317,6 +317,64 @@ describe("diagnostics command", () => {
     });
 });
 
+describe("Command row of the run metadata", () => {
+    const longJson = JSON.stringify({ project: "/tmp/tsd-adapter-HQMfr6/tsconfig.json", noEmit: false, outDir: "/tmp/tsd-adapter-HQMfr6/out" });
+
+    function commandLineLabel(command) {
+        const context = { command };
+        const shared = fs.readFileSync(path.join(dist, "theme", "shared-report.js"), "utf8");
+        vm.runInNewContext(`${shared}\nresult = commandLineLabel(command);`, context);
+        return context.result;
+    }
+
+    test("shortens plain paths, keeps flags, and cuts other long arguments", () => {
+        assert.equal(
+            commandLineLabel(["node", "/repo/node_modules/typescript/bin/tsc", "-p", "/repo/libs/a/tsconfig.json", "--cpu-prof-dir=/a/b"]),
+            "tsc -p tsconfig.json --cpu-prof-dir=/a/b",
+        );
+        assert.equal(commandLineLabel(["node", "C:\\repo\\bin\\tsc"]), "tsc");
+        // An adapter passing one JSON string: not shortened at its last "/".
+        const label = commandLineLabel(["node", "/opt/adapter/runner.js", longJson]);
+        assert.ok(label.startsWith(`runner.js ${longJson.slice(0, 20)}`), label);
+        assert.ok(label.endsWith("…"), label);
+        assert.equal(label.length, "runner.js ".length + 60);
+        // Short non-path arguments stay whole, also with a "/" inside.
+        assert.equal(commandLineLabel(["node", '{"a":"b/c"}', "two words/x"]), '{"a":"b/c"} two words/x');
+        assert.equal(commandLineLabel(undefined), "");
+    });
+
+    test("the detail report shows the cut argument; the page data keeps the full command", async () => {
+        const result = diagnostics("packages/app-a");
+        assert.equal(result.status, 0, result.output);
+        const report = JSON.parse(fs.readFileSync(latestReportFile("app-a", "json"), "utf8"));
+        const tscPage = renderReportPage(latestReportFile("app-a", "html"));
+        assert.match(tscPage("#metadata").innerHTML, />Command<\/dt>\s*<dd[^>]*>tsc --/);
+
+        const { renderReport } = require(path.join(dist, "ts-diagnostics.js"));
+        const command = [process.execPath, "/opt/adapter/runner.js", longJson];
+        const outputPath = path.join(workspace, "command-row.html");
+        await renderReport({
+            templatePath: path.join(dist, "theme", "layouts", "detail-layout.html"),
+            outputPath,
+            reportData: { ...report, compiler: "my-compiler", command },
+        });
+        const metadata = renderReportPage(outputPath)("#metadata").innerHTML;
+        assert.match(metadata, /runner\.js \{&quot;project&quot;:/);
+        assert.match(metadata, /…/);
+        assert.doesNotMatch(metadata, /HQMfr6&quot;,&quot;noEmit/);
+        // The page data, like the JSON report, keeps the full argument.
+        const html = fs.readFileSync(outputPath, "utf8");
+        const data = JSON.parse(html.match(/window\.__PB_REPORT_DATA__ = (.*?); \} catch/s)[1]);
+        assert.deepEqual(data.command, command);
+
+        // Both layouts that show run metadata use the shared helper.
+        for (const layout of ["detail-layout.html", "list-layout.html"]) {
+            const html = fs.readFileSync(path.join(dist, "theme", "layouts", layout), "utf8");
+            assert.ok(html.includes('["Command", commandLineLabel(report.command)]'), layout);
+        }
+    });
+});
+
 describe("aggregate command", () => {
     test("a glob only includes the matching projects", () => {
         const output = path.join(workspace, "agg-a.json");
