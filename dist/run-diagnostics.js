@@ -339,9 +339,22 @@ async function runDiagnostics(runOptions) {
         ]
             .filter(Boolean)
             .join("\n");
-        const warnings = adapter.validate?.(ctx, output) ?? [];
+        const warnings = [...(adapter.validate?.(ctx, output) ?? [])];
         for (const warning of warnings) {
             warn(`Warning: ${warning}`);
+        }
+        const analyzer = analyzeTrace && tracePathForRun
+            ? (0, trace_analysis_1.resolveTraceAnalyzer)({
+                tracePath: tracePathForRun,
+                cwd: targetRoot,
+                searchFrom: [targetRoot, node_process_1.default.cwd()],
+                allowNpx: runOptions.allowNpx ?? false,
+            })
+            : undefined;
+        if (analyzeTrace && tracePathForRun && !analyzer) {
+            const warning = (0, trace_analysis_1.missingTraceAnalyzerWarning)();
+            warn(`Warning: ${warning}`);
+            warnings.push(warning);
         }
         const traceFiles = tracePathForRun && (0, node_fs_1.existsSync)(tracePathForRun)
             ? await (0, promises_1.readdir)(tracePathForRun)
@@ -363,18 +376,18 @@ async function runDiagnostics(runOptions) {
             exitCode: output.exitCode,
             signal: output.signal,
             metrics: (0, parse_diagnostics_1.parseDiagnostics)(compilerOutput),
-            ...(warnings.length > 0 ? { warnings: [...warnings] } : {}),
+            ...(warnings.length > 0 ? { warnings } : {}),
             stdout: output.stdout,
             stderr: output.stderr,
             ...(traceFiles && { traceFiles }),
         };
         let traceAnalysis;
         let traceAnalysisFile;
-        if (analyzeTrace && tracePathForRun) {
-            log(`\nRunning analyze-trace for:\n${tracePathForRun}`);
+        if (analyzer && tracePathForRun) {
+            log(`\nRunning analyze-trace${analyzer.source === "npx" ? " (npx)" : ""} for:\n${tracePathForRun}`);
             const analysisOutputPath = (0, node_path_1.resolve)(runOutputDirectory, `${targetName}-trace-analysis.txt`);
             try {
-                const analysisResult = await (0, trace_analysis_1.runTraceAnalysis)(tracePathForRun, targetRoot, !quiet);
+                const analysisResult = await (0, trace_analysis_1.runTraceAnalysis)(analyzer, !quiet);
                 await (0, promises_1.writeFile)(analysisOutputPath, `${analysisResult.output}\n`, "utf8");
                 traceAnalysis = {
                     tracePath: tracePathForRun,
@@ -386,19 +399,19 @@ async function runDiagnostics(runOptions) {
                 };
                 traceAnalysisFile = analysisOutputPath;
                 log(`Trace analysis written to:\n${analysisOutputPath}`);
-                if (analysisResult.exitCode !== 0) {
-                    warn(`analyze-trace exited with code ${String(analysisResult.exitCode)}.`);
+                if ((0, trace_analysis_1.traceAnalysisFoundNothing)(analysisResult)) {
+                    log("analyze-trace found no hot spots.");
+                }
+                else if (analysisResult.exitCode !== 0) {
+                    warn(analysisResult.signal
+                        ? `analyze-trace was stopped by ${analysisResult.signal}.`
+                        : `analyze-trace exited with code ${String(analysisResult.exitCode)}.`);
                 }
             }
             catch (error) {
                 traceAnalysis = {
                     tracePath: tracePathForRun,
-                    command: [
-                        "npx",
-                        "--yes",
-                        "@typescript/analyze-trace",
-                        tracePathForRun,
-                    ],
+                    command: [...analyzer.command],
                     exitCode: null,
                     signal: null,
                     output: "",

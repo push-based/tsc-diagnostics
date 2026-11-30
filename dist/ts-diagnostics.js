@@ -44,6 +44,11 @@ Options:
                              The adapter can add its own options
   --trace                    Generate a TypeScript trace (automatically runs analyze-trace)
   --analyze-trace            Explicitly enable analyze-trace (enabled by default with --trace)
+  --no-analyze-trace         Write the trace without running analyze-trace
+  --allow-npx                When @typescript/analyze-trace is not installed, download and
+                             run it with npx. Without this flag the analysis is skipped
+                             with a warning; install the package to run it locally:
+                             npm install --save-dev @typescript/analyze-trace
   -o, --output-base <path>   Parent directory for generated output (overrides TSD_OUTPUT env var)
   --output-dir <path>        Write the run folder directly into <path>, without a
                              ts-diagnostics/ folder (overrides TSD_OUTPUT; not with -o)
@@ -189,10 +194,12 @@ function parseArgs(argv, adapter = tsc_1.tscAdapter) {
     }
     let mode;
     let reportFormat;
+    let analyzeTrace;
     const options = {
         targetRoot: (0, node_path_1.resolve)(targetRoot),
         trace: false,
         analyzeTrace: false,
+        allowNpx: false,
         build: false,
         pretty: false,
         fix: false,
@@ -231,7 +238,13 @@ function parseArgs(argv, adapter = tsc_1.tscAdapter) {
                 options.trace = true;
                 break;
             case "--analyze-trace":
-                options.analyzeTrace = true;
+                analyzeTrace = true;
+                break;
+            case "--no-analyze-trace":
+                analyzeTrace = false;
+                break;
+            case "--allow-npx":
+                options.allowNpx = true;
                 break;
             case "-o":
             case "--output-base":
@@ -274,10 +287,8 @@ function parseArgs(argv, adapter = tsc_1.tscAdapter) {
     if (!reportFormat) {
         reportFormat = 'html';
     }
-    // Enable analyzeTrace by default when trace is enabled
-    if (options.trace && !options.analyzeTrace) {
-        options.analyzeTrace = true;
-    }
+    // --trace runs analyze-trace unless --no-analyze-trace was given.
+    options.analyzeTrace = analyzeTrace ?? options.trace;
     if (options.outputDir && options.outputBase) {
         throw new Error("--output-dir and -o/--output-base cannot be combined. " +
             "Use --output-dir for <dir>/<timestamp>/, or -o for <dir>/ts-diagnostics/<timestamp>/.");

@@ -23,6 +23,12 @@ export interface RunDiagnosticsOptions {
     trace?: boolean;
     /** Run analyze-trace on the trace. Default: the value of `trace`. */
     analyzeTrace?: boolean;
+    /**
+     * When `@typescript/analyze-trace` is not installed, download and run it
+     * with `npx` (`--allow-npx`). Without it the analysis is skipped with a
+     * warning.
+     */
+    allowNpx?: boolean;
     /** Reports go to `<outputBase>/ts-diagnostics/<timestamp>/` (`-o`). */
     outputBase?: string;
     /** Reports go to `<outputDir>/<timestamp>/` (`--output-dir`). Not with `outputBase`. */
