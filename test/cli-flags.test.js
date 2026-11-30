@@ -219,6 +219,24 @@ describe("diagnostics --note", () => {
         const html = fs.readFileSync(path.join(compareOut, fs.readdirSync(compareOut).find((f) => f.endsWith(".html"))), "utf8");
         assert.ok(html.includes("baseline run"));
         assert.ok(html.includes("variant run"));
+
+        // The console table has a Note column right after Target.
+        const header = result.stdout.split(/\r?\n/).find((line) => line.includes("Target"));
+        assert.match(header, /│ Target\s+│ Note\s+│ Generated/);
+        assert.match(result.stdout, /│ 'baseline run'\s+│/);
+        assert.match(result.stdout, /│ 'variant run'\s+│/);
+    });
+
+    test("compare without notes has no Note column", () => {
+        const outputDirs = ["no-note-compare-a", "no-note-compare-b"].map(freshOutputDir);
+        for (const outputDir of outputDirs) {
+            const result = diagnostics("packages/app-a", "--output-dir", outputDir);
+            assert.equal(result.status, 0, result.output);
+        }
+        const result = ws.run(cli, ["compare", ...outputDirs, "-o", path.join(ws.root, "out", "no-note-compare-report")]);
+        assert.equal(result.status, 0, result.output);
+        assert.match(result.stdout, /│ Target\s+│ Generated/);
+        assert.doesNotMatch(result.stdout, /Note/);
     });
 });
 

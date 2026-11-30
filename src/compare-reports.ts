@@ -288,7 +288,8 @@ export async function runCompareCli(args: string[]): Promise<void> {
 
     console.log(`HTML comparison report written to:\n  ${htmlOutputPath}`);
 
-    // Print a summary table
+    // Print a summary table. The note column only when a run has a note.
+    const hasNotes = filtered.some((r) => r.note);
     const tableData = filtered.map((r) => {
         const m = r.metrics;
         const getSeconds = (k: string): string => {
@@ -310,6 +311,7 @@ export async function runCompareCli(args: string[]): Promise<void> {
         };
         return {
             "Target": r.targetName,
+            ...(hasNotes ? { "Note": r.note ?? "" } : {}),
             "Generated": new Date(r.generatedAt ?? "").toLocaleString(),
             "Total (s)": getSeconds("totalTime"),
             "Check (s)": getSeconds("checkTime"),
