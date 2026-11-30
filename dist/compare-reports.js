@@ -11,6 +11,7 @@ const node_process_1 = __importDefault(require("node:process"));
 const diagnostic_types_1 = require("./diagnostic.types");
 const serialize_for_script_1 = require("./serialize-for-script");
 const theme_splice_1 = require("./theme-splice");
+const usage_error_1 = require("./usage-error");
 function printUsage() {
     console.log(`
 Usage:
@@ -47,18 +48,18 @@ function parseArgs(argv) {
         const arg = argv[i];
         if (arg === "-o" || arg === "--output") {
             if (!argv[i + 1] || argv[i + 1].startsWith("-")) {
-                throw new Error("Missing value for --output option");
+                throw new usage_error_1.UsageError("Missing value for --output option");
             }
             outputDir = argv[++i];
         }
         else if (arg === "-n" || arg === "--name") {
             if (!argv[i + 1] || argv[i + 1].startsWith("-")) {
-                throw new Error("Missing value for --name option");
+                throw new usage_error_1.UsageError("Missing value for --name option");
             }
             targetName = argv[++i];
         }
         else if (arg.startsWith("-")) {
-            throw new Error(`Unknown option: ${arg}`);
+            throw new usage_error_1.UsageError(`Unknown option: ${arg}`);
         }
         else {
             inputPaths.push(arg);
@@ -217,7 +218,8 @@ async function runCompareCli(args) {
     const html = (0, serialize_for_script_1.injectScriptData)((0, theme_splice_1.spliceMarkerBlock)((0, theme_splice_1.spliceMarkerBlock)(template, "SHARED_STYLES", sharedStyles), "SHARED_SCRIPT", sharedScript), "COMPARE_REPORTS", filtered);
     await (0, promises_1.writeFile)(htmlOutputPath, html, "utf8");
     console.log(`HTML comparison report written to:\n  ${htmlOutputPath}`);
-    // Print a summary table
+    // Print a summary table. The note column only when a run has a note.
+    const hasNotes = filtered.some((r) => r.note);
     const tableData = filtered.map((r) => {
         const m = r.metrics;
         const getSeconds = (k) => {
@@ -246,6 +248,7 @@ async function runCompareCli(args) {
         };
         return {
             "Target": r.targetName,
+            ...(hasNotes ? { "Note": r.note ?? "" } : {}),
             "Generated": new Date(r.generatedAt ?? "").toLocaleString(),
             "Total (s)": getSeconds("totalTime"),
             "Check (s)": getSeconds("checkTime"),
@@ -259,8 +262,5 @@ async function runCompareCli(args) {
 }
 // Allow running this file directly (the `ts-diagnostics-compare` bin).
 if (require.main === module) {
-    runCompareCli(node_process_1.default.argv.slice(2)).catch((error) => {
-        console.error("Unhandled error:", error);
-        node_process_1.default.exit(1);
-    });
+    runCompareCli(node_process_1.default.argv.slice(2)).catch(usage_error_1.exitWithCliError);
 }

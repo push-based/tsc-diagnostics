@@ -14,7 +14,7 @@ var __exportStar = (this && this.__exportStar) || function(m, exports) {
     for (var p in m) if (p !== "default" && !Object.prototype.hasOwnProperty.call(exports, p)) __createBinding(exports, m, p);
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.parseDiagnostics = exports.runDiagnostics = void 0;
+exports.UsageError = exports.parseDiagnostics = exports.runDiagnostics = void 0;
 /**
  * Programmatic API of @push-based/tsc-diagnostics.
  *
@@ -30,4 +30,6 @@ var run_diagnostics_1 = require("./run-diagnostics");
 Object.defineProperty(exports, "runDiagnostics", { enumerable: true, get: function () { return run_diagnostics_1.runDiagnostics; } });
 var parse_diagnostics_1 = require("./parse-diagnostics");
 Object.defineProperty(exports, "parseDiagnostics", { enumerable: true, get: function () { return parse_diagnostics_1.parseDiagnostics; } });
+var usage_error_1 = require("./usage-error");
+Object.defineProperty(exports, "UsageError", { enumerable: true, get: function () { return usage_error_1.UsageError; } });
 __exportStar(require("./utils"), exports);

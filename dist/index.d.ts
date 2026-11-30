@@ -12,6 +12,7 @@
 export { runDiagnostics } from "./run-diagnostics";
 export type { ReportFormat, RunDiagnosticsOptions, RunDiagnosticsResult, } from "./run-diagnostics";
 export { parseDiagnostics } from "./parse-diagnostics";
+export { UsageError } from "./usage-error";
 export type { AdapterOptionSpec, CompilerAdapter, CompilerContext, CompilerRunOutput, } from "./adapter.types";
 export type { DiagnosticMode, DiagnosticsMetrics, DiagnosticsResult, KnownMetricKey, MetricUnit, ParsedMetric, } from "./diagnostic.types";
 export * from "./utils";

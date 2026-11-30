@@ -14,6 +14,7 @@ const load_1 = require("./adapters/load");
 const tsc_1 = require("./adapters/tsc");
 const glob_1 = require("./glob");
 const run_diagnostics_1 = require("./run-diagnostics");
+const usage_error_1 = require("./usage-error");
 var parse_diagnostics_1 = require("./parse-diagnostics");
 Object.defineProperty(exports, "parseDiagnostics", { enumerable: true, get: function () { return parse_diagnostics_1.parseDiagnostics; } });
 var render_report_1 = require("./render-report");
@@ -99,7 +100,7 @@ Examples:
 function requireValue(args, index, option) {
     const value = args[index];
     if (!value) {
-        throw new Error(`Missing value for ${option}`);
+        throw new usage_error_1.UsageError(`Missing value for ${option}`);
     }
     return value;
 }
@@ -108,19 +109,19 @@ function parseMode(value) {
         value === "extendedDiagnostics") {
         return value;
     }
-    throw new Error(`Invalid diagnostics mode "${value}". ` +
+    throw new usage_error_1.UsageError(`Invalid diagnostics mode "${value}". ` +
         'Expected "diagnostics" or "extendedDiagnostics".');
 }
 function parseReportFormat(value) {
     if (value === "html") {
         return value;
     }
-    throw new Error(`Invalid report format "${value}". ` +
+    throw new usage_error_1.UsageError(`Invalid report format "${value}". ` +
         'Expected "html".');
 }
 function parseName(value, option) {
     if (value === undefined) {
-        throw new Error(`Missing value for ${option}`);
+        throw new usage_error_1.UsageError(`Missing value for ${option}`);
     }
     return (0, run_diagnostics_1.validateReportName)(value, option);
 }
@@ -185,7 +186,7 @@ function parseArgs(argv, adapter = tsc_1.tscAdapter) {
         : [];
     const targetRoot = ownArgs[0];
     if (!targetRoot || targetRoot.startsWith("-")) {
-        throw new Error("The first argument must be the TypeScript project root.");
+        throw new usage_error_1.UsageError("The first argument must be the TypeScript project root.");
     }
     let mode;
     let reportFormat;
@@ -259,7 +260,7 @@ function parseArgs(argv, adapter = tsc_1.tscAdapter) {
             default: {
                 const adapterOption = adapterOptionSpecs.get(argument);
                 if (!adapterOption) {
-                    throw new Error(describeUnknownOption(argument, adapter));
+                    throw new usage_error_1.UsageError(describeUnknownOption(argument, adapter));
                 }
                 options.adapterOptions[adapterOption.name] =
                     adapterOption.type === "boolean"
@@ -279,7 +280,7 @@ function parseArgs(argv, adapter = tsc_1.tscAdapter) {
         options.analyzeTrace = true;
     }
     if (options.outputDir && options.outputBase) {
-        throw new Error("--output-dir and -o/--output-base cannot be combined. " +
+        throw new usage_error_1.UsageError("--output-dir and -o/--output-base cannot be combined. " +
             "Use --output-dir for <dir>/<timestamp>/, or -o for <dir>/ts-diagnostics/<timestamp>/.");
     }
     // Apply environment variable for output path if not provided via CLI.
@@ -346,7 +347,7 @@ async function runDiagnosticsMultiCli(args) {
             node_process_1.default.exitCode = 1;
             return;
         }
-        throw new Error("The first argument must be one or more project root(s).");
+        throw new usage_error_1.UsageError("The first argument must be one or more project root(s).");
     }
     const optionArgs = argv.slice(argIndex);
     // Every project would get the same report name. Only options before `--`
@@ -355,7 +356,7 @@ async function runDiagnosticsMultiCli(args) {
     const ownOptionArgs = separatorIndex >= 0 ? optionArgs.slice(0, separatorIndex) : optionArgs;
     if (targetRoots.length > 1 &&
         (ownOptionArgs.includes("-n") || ownOptionArgs.includes("--name"))) {
-        throw new Error(`-n/--name needs exactly one target root, but ${targetRoots.length} were given ` +
+        throw new usage_error_1.UsageError(`-n/--name needs exactly one target root, but ${targetRoots.length} were given ` +
             `(${targetRoots.join(", ")}). Run each project separately to name its report.`);
     }
     // The adapter is loaded once, before any project runs.

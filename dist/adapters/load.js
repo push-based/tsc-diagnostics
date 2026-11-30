@@ -12,6 +12,7 @@ const node_path_1 = require("node:path");
 const node_process_1 = __importDefault(require("node:process"));
 const node_url_1 = require("node:url");
 const tsc_1 = require("./tsc");
+const usage_error_1 = require("../usage-error");
 /** Package name prefix tried first for `--compiler <value>`. */
 exports.ADAPTER_PACKAGE_PREFIX = "@push-based/tsc-diagnostics-";
 /**
@@ -50,7 +51,7 @@ function isOptionalFunction(value) {
  */
 function validateAdapter(candidate, source) {
     const fail = (problem) => {
-        throw new Error(`Invalid compiler adapter from ${source}: ${problem}`);
+        throw new usage_error_1.UsageError(`Invalid compiler adapter from ${source}: ${problem}`);
     };
     if (!isObject(candidate)) {
         return fail("expected an object.");
@@ -174,7 +175,7 @@ function resolveAdapterModule(value, cwd = node_process_1.default.cwd()) {
             tried.push(`  - ${candidate.label}: ${describeResolveFailure(error)}`);
         }
     }
-    throw new Error([
+    throw new usage_error_1.UsageError([
         `Could not find the compiler adapter "${value}" (resolved from ${cwd}). Tried:`,
         ...tried,
         "",
@@ -198,11 +199,11 @@ async function loadAdapter(value, cwd = node_process_1.default.cwd()) {
         loaded = await import((0, node_url_1.pathToFileURL)(file).href);
     }
     catch (error) {
-        throw new Error(`Could not load the compiler adapter "${value}" from ${file}: ${error.message}`);
+        throw new usage_error_1.UsageError(`Could not load the compiler adapter "${value}" from ${file}: ${error.message}`);
     }
     const adapter = pickAdapterExport(loaded);
     if (!adapter) {
-        throw new Error(`${file} (from --compiler "${value}") does not export a compiler adapter ` +
+        throw new usage_error_1.UsageError(`${file} (from --compiler "${value}") does not export a compiler adapter ` +
             "as `default` or `adapter`.");
     }
     return validateAdapter(adapter, file);

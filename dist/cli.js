@@ -10,6 +10,7 @@ const aggregate_reports_1 = require("./aggregate-reports");
 const compare_reports_1 = require("./compare-reports");
 const list_projects_1 = require("./list-projects");
 const fix_tsconfig_cli_1 = require("./fix-tsconfig-cli");
+const usage_error_1 = require("./usage-error");
 function printMainUsage() {
     console.log(`
 Usage:
@@ -56,7 +57,4 @@ async function main() {
         node_process_1.default.exit(1);
     }
 }
-main().catch((error) => {
-    console.error("Unhandled error:", error);
-    node_process_1.default.exit(1);
-});
+main().catch(usage_error_1.exitWithCliError);

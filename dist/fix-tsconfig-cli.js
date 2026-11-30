@@ -8,6 +8,7 @@ exports.runFixTsconfigCli = runFixTsconfigCli;
 const node_fs_1 = require("node:fs");
 const node_process_1 = __importDefault(require("node:process"));
 const tsconfig_checks_1 = require("./tsconfig-checks");
+const usage_error_1 = require("./usage-error");
 function printUsage() {
     console.log(`
 Usage:
@@ -41,7 +42,7 @@ function parseArgs(argv) {
         const arg = argv[i];
         if (arg === "-f" || arg === "--filter") {
             if (!argv[i + 1] || argv[i + 1].startsWith("-")) {
-                throw new Error("Missing value for --filter option");
+                throw new usage_error_1.UsageError("Missing value for --filter option");
             }
             filter = argv[++i];
             continue;
@@ -51,12 +52,12 @@ function parseArgs(argv) {
             continue;
         }
         if (arg.startsWith("-")) {
-            throw new Error(`Unknown option: ${arg}`);
+            throw new usage_error_1.UsageError(`Unknown option: ${arg}`);
         }
         positional.push(arg);
     }
     if (positional.length === 0) {
-        throw new Error("Missing required argument: <workspace-root>\n" +
+        throw new usage_error_1.UsageError("Missing required argument: <workspace-root>\n" +
             "Run 'tsc-diagnostics fix-tsconfig --help' for usage information.");
     }
     return {
