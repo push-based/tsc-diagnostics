@@ -238,20 +238,43 @@ function projectLabel(report: DiagnosticsResult): string {
 }
 
 /**
- * Row names for the summary table: `targetName` (plus the `-p` tsconfig),
- * or the root folder relative to the current directory when several
- * projects share that name.
+ * Whether the report was given a name with `--name`. Reports do not record
+ * this, but without `--name` the name is the target root's folder name.
+ */
+function hasExplicitName(report: DiagnosticsResult): boolean {
+    const folder = (report.targetRoot ?? "").split(/[\\/]+/).filter(Boolean).pop();
+    return Boolean(folder) && report.targetName !== folder;
+}
+
+/** Index lists of the entries in `labels` that occur more than once. */
+function repeatedLabels(labels: string[]): Set<number> {
+    const groups = new Map<string, number[]>();
+    labels.forEach((label, index) => groups.set(label, [...(groups.get(label) ?? []), index]));
+    return new Set([...groups.values()].filter((indexes) => indexes.length > 1).flat());
+}
+
+/**
+ * Row names for the summary table. Without `--name`: `targetName` plus the
+ * `-p` tsconfig, or the root folder relative to the current directory when
+ * several projects share that label. With `--name`: the name alone, plus
+ * the `-p` tsconfig only when two rows would otherwise look the same, plus
+ * the root folder in brackets when that is still not enough. The HTML list
+ * report (`reportLabels` in list-layout.html) follows the same rules.
  */
 function tableNames(reports: DiagnosticsResult[]): string[] {
     const withProject = (name: string, report: DiagnosticsResult) =>
         report.project ? `${name}/${projectLabel(report)}` : name;
-    const names = reports.map((report) => withProject(report.targetName, report));
-    const counts = new Map<string, number>();
-    for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
-    return reports.map((report, index) =>
-        counts.get(names[index])! > 1 && report.targetRoot
-            ? withProject(relative(process.cwd(), report.targetRoot) || ".", report)
-            : names[index]);
+    const names = reports.map((report) =>
+        hasExplicitName(report) ? report.targetName : withProject(report.targetName, report));
+    for (const index of repeatedLabels(names)) {
+        if (hasExplicitName(reports[index])) names[index] = withProject(reports[index].targetName, reports[index]);
+    }
+    const repeated = repeatedLabels(names);
+    return reports.map((report, index) => {
+        if (!repeated.has(index) || !report.targetRoot) return names[index];
+        const root = relative(process.cwd(), report.targetRoot) || ".";
+        return hasExplicitName(report) ? `${names[index]} (${root})` : withProject(root, report);
+    });
 }
 
 async function loadTemplate(templatePath: string): Promise<string> {

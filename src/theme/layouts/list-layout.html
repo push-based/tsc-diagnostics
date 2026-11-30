@@ -4937,21 +4937,43 @@ function projectLabel(report) {
   return label || project;
 }
 
-// One distinct label per report. Projects in different folders can share a
-// targetName (apps/web and libs/web are both "web"), so labels that collide
-// get as many trailing targetRoot folders as it takes to tell them apart.
-function reportLabels(reports) {
-  const labels = reports.map((report) => reportLabel(report));
+// Whether the report was given a name with --name. Reports do not record
+// this, but without --name the name is the target root's folder name.
+function hasExplicitName(report) {
+  const folder = String(report.targetRoot ?? "").split(/[\\/]+/).filter(Boolean).pop();
+  return Boolean(folder) && report.targetName !== folder;
+}
+
+// Indexes of the entries in labels that occur more than once, by label.
+function repeatedLabelGroups(labels) {
   const groups = new Map();
   labels.forEach((label, index) => groups.set(label, [...(groups.get(label) ?? []), index]));
+  return [...groups.values()].filter((indexes) => indexes.length > 1);
+}
 
-  for (const indexes of groups.values()) {
-    if (indexes.length < 2) continue;
+// One distinct label per report, by the same rules as the aggregate console
+// table. A name given with --name is shown alone; its -p tsconfig is added
+// only when two reports would otherwise look the same. Projects in different
+// folders can share a targetName (apps/web and libs/web are both "web"), so
+// labels that still collide get as many trailing targetRoot folders as it
+// takes to tell them apart: in place of the name when it is the folder name,
+// in brackets after an explicit name.
+function reportLabels(reports) {
+  const labels = reports.map((report) => (hasExplicitName(report) ? String(report.targetName) : reportLabel(report)));
+  for (const index of repeatedLabelGroups(labels).flat()) {
+    if (hasExplicitName(reports[index])) labels[index] = reportLabel(reports[index]);
+  }
+
+  for (const indexes of repeatedLabelGroups(labels)) {
     const folders = indexes.map((index) => String(reports[index].targetRoot ?? "").split(/[\\/]+/).filter(Boolean));
     const maxDepth = Math.max(...folders.map((parts) => parts.length));
     for (let depth = 2; depth <= maxDepth; depth++) {
-      const candidates = indexes.map((index, i) =>
-        reportLabel(reports[index], folders[i].length ? folders[i].slice(-depth).join("/") : reports[index].targetName));
+      const candidates = indexes.map((index, i) => {
+        const report = reports[index];
+        if (!folders[i].length) return labels[index];
+        const location = folders[i].slice(-depth).join("/");
+        return hasExplicitName(report) ? `${reportLabel(report)} (${location})` : reportLabel(report, location);
+      });
       if (new Set(candidates).size === candidates.length) {
         indexes.forEach((index, i) => { labels[index] = candidates[i]; });
         break;
