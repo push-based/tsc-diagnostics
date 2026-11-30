@@ -413,7 +413,7 @@
       <div class="pb-eyebrow"><span class="pb-eyebrow-tag">TypeScript Compiler</span><span class="pb-eyebrow-note">extended diagnostics · aggregate</span></div>
       <h1 class="pb-h1">TypeScript Extended Diagnostics</h1>
       <p class="pb-subtitle">
-        Observable Plot dashboard for <code class="pb-mono">tsc -b --extendedDiagnostics</code> runs across workspace solution tsconfigs.
+        Observable Plot dashboard for <code id="runCommands" class="pb-mono">tsc --extendedDiagnostics</code> runs across workspace solution tsconfigs.
       </p>
     </div>
     <div class="pb-no-print pb-actions">
@@ -544,7 +544,7 @@
           <div class="flex items-center justify-between gap-4">
             <div>
               <h3 style="font-size: var(--pb-font-size-h2); font-weight: var(--pb-font-weight-bold); color: var(--pb-text-inverse);">All metrics</h3>
-              <p class="pb-card-hint mt-1">Raw values captured from <code class="pb-mono">tsc --<span id="detailModeCliFlag"></span></code>.</p>
+              <p class="pb-card-hint mt-1">Raw values captured from <code id="detailMetricsSource" class="pb-mono">tsc --extendedDiagnostics</code>.</p>
             </div>
             <span class="pb-badge pb-badge--info">Expand</span>
           </div>
@@ -4812,7 +4812,7 @@ function renderDetailReport(report) {
   const checkShare = (m.checkTime?.value ?? 0) / (m.totalTime?.value ?? 0.001);
   const compilerVsWall = ((m.totalTime?.value ?? 0) * 1000) / (report.durationMs || 1);
 
-  document.getElementById("detailModeCliFlag").textContent = report.mode;
+  document.getElementById("detailMetricsSource").textContent = metricsSourceCommand(report);
 
   const cards = [
     { label: "Wall duration", value: `${(report.durationMs ?? 0).toFixed(1)} ms`, hint: "Process start to finish", tone: "info" },
@@ -4915,6 +4915,18 @@ function renderDetailReport(report) {
     </table>`;
 }
 
+// The compiler and mode that produced a report's metrics, e.g.
+// "tsc --extendedDiagnostics". Reports without `compiler` (schema version 1)
+// come from tsc.
+function metricsSourceCommand(report) {
+  return `${report.compiler ?? "tsc"} --${report.mode}`;
+}
+
+// Every distinct compiler and mode in the aggregate, for the page subtitle.
+function runCommandsLabel(reports) {
+  return [...new Set(reports.map(metricsSourceCommand))].join(", ");
+}
+
 function reportLabel(report, name = report.targetName) {
   return `${name}${report.project ? `/${projectLabel(report)}` : ""}`;
 }
@@ -5008,6 +5020,7 @@ function populateReportDetailSelect(reports) {
 
 function loadReportDetail(reports) {
   currentDetailReports = Array.isArray(reports) ? reports : [];
+  if (currentDetailReports.length) document.getElementById("runCommands").textContent = runCommandsLabel(currentDetailReports);
   if (currentDetailReports.length) populateReportDetailSelect(currentDetailReports);
 }
 

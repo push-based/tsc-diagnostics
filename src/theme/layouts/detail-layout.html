@@ -509,7 +509,7 @@
                 <div class="flex items-center justify-between gap-4">
                     <div>
                         <h2 style="font-size: var(--pb-font-size-h2); font-weight: var(--pb-font-weight-bold); color: var(--pb-text-inverse);">All metrics</h2>
-                        <p class="pb-card-hint mt-1">Raw values captured from <code class="pb-mono">tsc --<span id="modeCliFlag"></span></code>.</p>
+                        <p class="pb-card-hint mt-1">Raw values captured from <code id="metricsSource" class="pb-mono">tsc --extendedDiagnostics</code>.</p>
                     </div>
                     <span class="pb-badge pb-badge--info">Expand</span>
                 </div>
@@ -896,6 +896,12 @@ function mountPlot(containerId, plot) {
             .filter(line => /^(?:\S.*?(?:\(\d+,\d+\): |:\d+:\d+ - ))?error TS\d+:/.test(line));
     }
 
+    // The compiler and mode that produced the metrics, e.g. "tsc --extendedDiagnostics".
+    // Reports without `compiler` (schema version 1) come from tsc.
+    function metricsSourceCommand(report) {
+        return `${report.compiler ?? "tsc"} --${report.mode}`;
+    }
+
     // "exited with code 2 (3 compile errors)", or null when tsc succeeded.
     // Reports without `compiler` (schema version 1) come from tsc.
     function compilerLabel(report) {
@@ -1132,7 +1138,7 @@ function mountPlot(containerId, plot) {
         document.querySelector("#pageTitle").textContent = `TypeScript Performance Report — ${report.targetName}`;
         document.querySelector("#modeEyebrow").textContent = report.mode;
         document.querySelector("#targetNameLabel").textContent = report.targetName;
-        document.querySelector("#modeCliFlag").textContent = report.mode;
+        document.querySelector("#metricsSource").textContent = metricsSourceCommand(report);
         const failureSummary = compileFailureSummary(report);
         document.querySelector("#runKindLabel").textContent = failureSummary ? "a compiler run that failed" : "one clean compiler run";
         renderCompileFailureNotice(report);

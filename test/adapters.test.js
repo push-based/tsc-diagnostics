@@ -4,6 +4,7 @@ const { after, describe, test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
 
 const {
@@ -272,6 +273,8 @@ describe("Mode B adapter (CommonJS, absolute path)", () => {
         assert.match(page("#metadata").innerHTML, />Compiler<\/dt>[\s\S]*?fixture-mode-b/);
         assert.match(page("#adapterWarnings").innerHTML, /fixture warning: canned output from fixture-compiler/);
         assert.equal(page("#adapterWarnings").classList.contains("hidden"), false);
+        // "All metrics" names the compiler that produced them, not tsc.
+        assert.equal(page("#metricsSource").textContent, `fixture-mode-b --${report.mode}`);
     });
 
     test("a run without warnings hides the warnings notice", () => {
@@ -280,6 +283,7 @@ describe("Mode B adapter (CommonJS, absolute path)", () => {
         const page = renderReportPage(onlyReport(outputDir, "html"));
         assert.equal(page("#adapterWarnings").classList.contains("hidden"), true);
         assert.match(page("#metadata").innerHTML, />Compiler<\/dt>[\s\S]*?>tsc</);
+        assert.equal(page("#metricsSource").textContent, `tsc --${readJson(onlyReport(outputDir)).mode}`);
     });
 
     test("ctx.spawnNode runs a script with --node-options and its output is parsed", () => {
@@ -479,6 +483,28 @@ describe("report schema versions 1 and 2", () => {
     test("the aggregate HTML shows the compiler of a version 1 report as tsc", () => {
         const { html } = ws.aggregate("mixed");
         assert.ok(html.includes('["Compiler", report.compiler ?? "tsc"]'));
+    });
+
+    test("the aggregate HTML names the compiler and mode of each report", () => {
+        const { html } = ws.aggregate("mixed");
+        const start = html.indexOf("function metricsSourceCommand(");
+        const end = html.indexOf("function reportLabel(");
+        assert.ok(start > 0 && end > start, "helpers found in the HTML report");
+        const context = {
+            reports: [
+                { mode: "diagnostics" },
+                { mode: "extendedDiagnostics", compiler: "tsc" },
+                { mode: "extendedDiagnostics", compiler: "my-compiler" },
+                { mode: "diagnostics" },
+            ],
+        };
+        vm.runInNewContext(`${html.slice(start, end)}\nresult = [metricsSourceCommand(reports[2]), runCommandsLabel(reports)];`, context);
+        assert.deepEqual([...context.result], [
+            "my-compiler --extendedDiagnostics",
+            "tsc --diagnostics, tsc --extendedDiagnostics, my-compiler --extendedDiagnostics",
+        ]);
+        assert.ok(html.includes('document.getElementById("detailMetricsSource").textContent = metricsSourceCommand(report);'));
+        assert.ok(html.includes('document.getElementById("runCommands").textContent = runCommandsLabel(currentDetailReports);'));
     });
 
     test("compare reads both", () => {
