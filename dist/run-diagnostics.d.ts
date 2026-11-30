@@ -7,7 +7,11 @@ export interface RunDiagnosticsOptions {
     targetRoot: string;
     /** Default: `"diagnostics"`. */
     mode?: DiagnosticMode;
-    /** tsconfig path: absolute, or relative to `targetRoot` (`-p`). */
+    /**
+     * tsconfig path (`-p`): absolute, or relative to `targetRoot`. A relative
+     * path that does not exist there but does exist from `process.cwd()` is
+     * taken from `process.cwd()`.
+     */
     project?: string;
     /** Report name (`-n`); default: the target root's folder name. */
     name?: string;
@@ -74,16 +78,4 @@ export declare function compilerLabel(result: Pick<DiagnosticsResult, "compiler"
 export declare function normalizeAdapterOptions(adapter: CompilerAdapter, given?: Record<string, string | boolean>): Record<string, string | boolean>;
 /** The adapter for `compiler`: built-in, loaded by name or path, or checked as given. */
 export declare function resolveCompiler(compiler: RunDiagnosticsOptions["compiler"]): Promise<CompilerAdapter>;
-/**
- * Runs one diagnostics run and writes its JSON (and HTML) report.
- *
- * Resolves when the compiler ran, also when it failed (check
- * `result.exitCode`). Rejects when the run cannot happen: bad options, an
- * adapter that cannot be loaded, a compiler that cannot be found. Never calls
- * `process.exit` and never reads `process.argv`.
- *
- * Steps: adapter `resolveCli` (Mode A) → `--fix` → `setup` → compile →
- * `parseDiagnostics(stdout + stderr)` → `validate` → trace analysis →
- * reports → `teardown` (always, once the run folder exists).
- */
 export declare function runDiagnostics(runOptions: RunDiagnosticsOptions): Promise<RunDiagnosticsResult>;
