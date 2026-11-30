@@ -1,0 +1,469 @@
+"use strict";
+
+const { after, describe, test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const { cli, dist, typescriptPath, createWorkspace, removeTempFolders } = require("./helpers");
+
+const sweepAdapter = path.join(__dirname, "fixtures", "sweep", "sweep-adapter.cjs");
+
+const ws = createWorkspace();
+after(removeTempFolders);
+
+// A small project that emits into build/ (which a sweep must never create).
+ws.write("app/tsconfig.json", JSON.stringify({
+    compilerOptions: {
+        strict: true,
+        target: "es2020",
+        module: "commonjs",
+        declaration: true,
+        skipLibCheck: true,
+        outDir: "build",
+        types: [],
+    },
+    include: ["src"],
+}, null, 2));
+ws.write("app/src/index.ts", "export const value: number = 1;\nexport function unused(): number {\n    const local = 2;\n    return value;\n}\n");
+ws.write("app/src/helper.js", "exports.helper = function helper() { return 1; };\n");
+
+const appRoot = path.join(ws.root, "app");
+// Paths reported by the CLI are real paths (on macOS the temp folder is a
+// symlink: /var -> /private/var).
+const realAppRoot = fs.realpathSync(appRoot);
+
+let counter = 0;
+
+/** Writes a variants file and returns its path. */
+function variantsFile(variants) {
+    counter += 1;
+    const file = path.join(ws.root, `variants-${counter}.json`);
+    fs.writeFileSync(file, JSON.stringify(variants, null, 2));
+    return file;
+}
+
+function freshOutputDir(label) {
+    counter += 1;
+    return path.join(ws.root, "out", `${label}-${counter}`);
+}
+
+function sweep(...args) {
+    return ws.run(cli, ["sweep", ...args]);
+}
+
+function tscSweep(...args) {
+    return sweep(...args, "--typescript", typescriptPath, "--no-warmup");
+}
+
+function readJson(file) {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+}
+
+function readSummary(outputDir) {
+    return readJson(path.join(outputDir, "sweep-summary.json"));
+}
+
+function leftoverConfigs(folder = appRoot) {
+    return fs.readdirSync(folder).filter((file) => file.startsWith("tsconfig.tsd-sweep-"));
+}
+
+function assertProjectUntouched() {
+    assert.deepEqual(leftoverConfigs(), [], "no temporary tsconfig is left");
+    assert.equal(fs.existsSync(path.join(appRoot, "build")), false, "the project's outDir was not created");
+    assert.equal(fs.existsSync(path.join(appRoot, "ts-diagnostics")), false, "nothing written into the default output folder");
+}
+
+/** Every run report (`<run>/<name>-ts-diagnostics.json`) below a sweep folder. */
+function runReports(outputDir) {
+    return fs.readdirSync(outputDir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .flatMap((entry) => fs.readdirSync(path.join(outputDir, entry.name))
+            .filter((file) => file.endsWith("-ts-diagnostics.json"))
+            .map((file) => path.join(outputDir, entry.name, file)));
+}
+
+function readLog(file) {
+    return fs.readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+}
+
+describe("sweep command", () => {
+    test("baseline plus variants: run reports with notes, one compare report, both summary files", () => {
+        const outputDir = freshOutputDir("basic");
+        const result = tscSweep(
+            "app",
+            "--variants", variantsFile([
+                { name: "allowJs=true", override: { allowJs: true }, category: "measure", impact: "Adds the JS file." },
+                { name: "removeComments=true", override: { removeComments: true }, category: "measure" },
+                { name: "incremental", override: { incremental: true }, category: "measure" },
+                { name: "editor options", category: "skip", kind: "editor", reason: "Editors only." },
+            ]),
+            "--output-dir", outputDir,
+        );
+
+        assert.equal(result.status, 0, result.output);
+        assertProjectUntouched();
+
+        const summary = readSummary(outputDir);
+        assert.equal(summary.schemaVersion, 1);
+        assert.equal(summary.compiler, "tsc");
+        assert.equal(summary.emit, true);
+        assert.equal(summary.target.name, "app-sweep");
+        assert.equal(summary.target.project, path.join(realAppRoot, "tsconfig.json"));
+        assert.equal(summary.rules.minFilesRatio, 0.5);
+        assert.equal(summary.baseline.status, "ok");
+        assert.equal(summary.baseline.delta, null);
+
+        assert.deepEqual(
+            summary.variants.map((row) => [row.name, row.status]),
+            [
+                ["allowJs=true", "ok"],
+                ["removeComments=true", "ok"],
+                ["incremental (cold)", "ok"],
+                ["incremental (warm)", "ok"],
+                ["editor options", "skipped"],
+            ],
+        );
+
+        const allowJs = summary.variants[0];
+        assert.equal(allowJs.impact, "Adds the JS file.");
+        assert.equal(allowJs.files, summary.baseline.files + 1);
+        assert.deepEqual(allowJs.delta.files, { absolute: 1, percent: allowJs.delta.files.percent });
+        assert.ok(allowJs.delta.files.percent > 0);
+        assert.equal(summary.variants[1].delta.files.absolute, 0);
+        for (const key of ["programTime", "checkTime", "emitTime", "totalTime"]) {
+            assert.equal(typeof allowJs[key], "number", key);
+            assert.equal(typeof allowJs.delta[key].absolute, "number", key);
+        }
+
+        const skipped = summary.variants[4];
+        assert.equal(skipped.kind, "editor");
+        assert.equal(skipped.reason, "Editors only.");
+        assert.equal(skipped.report, null);
+        assert.equal(skipped.totalTime, null);
+
+        // One report per run, all with the same name and the variant as note.
+        const reports = runReports(outputDir).map(readJson);
+        assert.equal(reports.length, 5);
+        assert.ok(reports.every((report) => report.targetName === "app-sweep"));
+        assert.deepEqual(
+            reports.map((report) => report.note).sort(),
+            ["allowJs=true", "baseline", "incremental (cold)", "incremental (warm)", "removeComments=true"],
+        );
+        assert.equal(readJson(path.join(outputDir, summary.variants[0].report)).note, "allowJs=true");
+
+        const htmlFiles = fs.readdirSync(outputDir).filter((file) => /^app-sweep-compare-.*\.html$/.test(file));
+        assert.equal(htmlFiles.length, 1);
+        assert.equal(summary.compare.html, htmlFiles[0]);
+        assert.equal(readJson(path.join(outputDir, summary.compare.json)).reports.length, 5);
+
+        const csv = fs.readFileSync(path.join(outputDir, "sweep-summary.csv"), "utf8");
+        const csvLines = csv.trimEnd().split("\r\n");
+        assert.equal(csvLines.length, 1 + 1 + 5);
+        assert.match(csvLines[0], /^name,status,reason,impact,kind,override,exitCode,compileErrors,files,programTime,/);
+        assert.match(csvLines[1], /^baseline,ok,/);
+        // RFC 4180: a field with quotes is quoted and its quotes doubled.
+        assert.match(csvLines[2], /^allowJs=true,ok,,Adds the JS file\.,,"\{""allowJs"":true\}",0,0,/);
+        assert.match(csvLines[6], /^editor options,skipped,Editors only\.,,editor,,,,,,,,,/);
+
+        assert.match(result.stdout, /Sweep summary/);
+        assert.match(result.stdout, /\[1\/5\] baseline/);
+    });
+
+    test("statuses: a config error is rejected, a new compile error is failed, an existing value is unchanged", () => {
+        const outputDir = freshOutputDir("statuses");
+        const result = tscSweep(
+            "app",
+            "--variants", variantsFile([
+                { name: "module=nope", override: { module: "nope" }, category: "measure" },
+                { name: "noUnusedLocals=true", override: { noUnusedLocals: true }, category: "measure" },
+                { name: "skipLibCheck=true", override: { skipLibCheck: true }, category: "measure" },
+            ]),
+            "--output-dir", outputDir,
+        );
+
+        assert.equal(result.status, 0, result.output);
+        assertProjectUntouched();
+
+        const [invalid, unused, unchanged] = readSummary(outputDir).variants;
+        assert.equal(invalid.status, "rejected");
+        assert.match(invalid.reason, /^config error: TS6046: Argument for '--module' option must be/);
+        assert.equal(invalid.delta, null);
+
+        // TS6133 is attached to a source position: a compile error, not a config error.
+        assert.equal(unused.status, "failed");
+        assert.match(unused.reason, /^1 compile error \(baseline: 0\)$/);
+
+        assert.equal(unchanged.status, "unchanged");
+        assert.equal(unchanged.report, null);
+    });
+
+    test("--only keeps matching variants; the baseline always runs", () => {
+        const outputDir = freshOutputDir("only");
+        const result = tscSweep(
+            "app",
+            "--variants", variantsFile([
+                { name: "allowJs=true", override: { allowJs: true }, category: "measure" },
+                { name: "removeComments=true", override: { removeComments: true }, category: "measure" },
+                { name: "sourceMap=true", override: { sourceMap: true }, category: "measure" },
+            ]),
+            "--only", "allow,Map",
+            "--output-dir", outputDir,
+        );
+
+        assert.equal(result.status, 0, result.output);
+        const summary = readSummary(outputDir);
+        assert.equal(summary.baseline.status, "ok");
+        assert.deepEqual(summary.variants.map((row) => row.name), ["allowJs=true", "sourceMap=true"]);
+        assert.equal(runReports(outputDir).length, 3);
+    });
+
+    test("--only that matches nothing fails before any compile", () => {
+        const outputDir = freshOutputDir("only-none");
+        const result = tscSweep("app", "--only", "nothing-like-this", "--output-dir", outputDir);
+
+        assert.equal(result.status, 1);
+        assert.match(result.output, /--only nothing-like-this matches no variant/);
+        assert.equal(fs.existsSync(outputDir), false);
+    });
+
+    test("an invalid --variants file fails before any compile and names the entry", () => {
+        const outputDir = freshOutputDir("bad-variants");
+        const result = tscSweep(
+            "app",
+            "--variants", variantsFile([
+                { name: "fine", override: { skipLibCheck: false }, category: "measure" },
+                { name: "broken", override: { skipLibCheck: false }, category: "sometimes" },
+            ]),
+            "--output-dir", outputDir,
+        );
+
+        assert.equal(result.status, 1);
+        assert.match(result.output, /entry 2 \("broken"\): "category" must be "measure" or "skip"/);
+        assert.equal(fs.existsSync(outputDir), false);
+        assertProjectUntouched();
+
+        const notJson = path.join(ws.root, "not-json.json");
+        fs.writeFileSync(notJson, "{ nope");
+        const second = tscSweep("app", "--variants", notJson, "--output-dir", outputDir);
+        assert.equal(second.status, 1);
+        assert.match(second.output, /not valid JSON/);
+        assert.equal(fs.existsSync(outputDir), false);
+    });
+
+    test("--build is rejected", () => {
+        const result = tscSweep("app", "--build");
+
+        assert.equal(result.status, 1);
+        assert.match(result.output, /sweep does not support --build/);
+        assertProjectUntouched();
+    });
+
+    test("the warm-up run is not recorded", () => {
+        const outputDir = freshOutputDir("warmup");
+        const result = sweep(
+            "app",
+            "--typescript", typescriptPath,
+            "--variants", variantsFile([{ name: "removeComments=true", override: { removeComments: true }, category: "measure" }]),
+            "--output-dir", outputDir,
+        );
+
+        assert.equal(result.status, 0, result.output);
+        assert.match(result.stdout, /warm-up .* \(not recorded\)/);
+        assert.equal(runReports(outputDir).length, 2);
+        assertProjectUntouched();
+    });
+
+    test("main usage lists sweep, and sweep --help prints its usage", () => {
+        assert.match(ws.run(cli, ["--help"]).stdout, /^\s+sweep\s+/m);
+        const help = sweep("--help");
+        assert.equal(help.status, 0);
+        assert.match(help.stdout, /tsc-diagnostics sweep <target-root>/);
+        assert.match(help.stdout, /--variants <file\.json>/);
+    });
+});
+
+describe("sweep with a compiler adapter", () => {
+    function adapterSweep(variants, ...args) {
+        const outputDir = freshOutputDir("adapter");
+        const log = path.join(ws.root, `adapter-log-${counter}.jsonl`);
+        const result = sweep(
+            "app",
+            "--compiler", sweepAdapter,
+            "--fixture-log", log,
+            "--no-warmup",
+            "--variants", variantsFile(variants),
+            "--output-dir", outputDir,
+            ...args,
+        );
+        return { result, outputDir, log };
+    }
+
+    test("works without tsc: far fewer files and collapsed emit are rejected", () => {
+        const { result, outputDir, log } = adapterSweep([
+            { name: "few files", override: { fixtureFewFiles: true }, category: "measure" },
+            { name: "no emit", override: { fixtureNoEmit: true }, category: "measure" },
+            { name: "same", override: { fixtureSame: true }, category: "measure" },
+        ]);
+
+        assert.equal(result.status, 0, result.output);
+        assertProjectUntouched();
+
+        const summary = readSummary(outputDir);
+        assert.equal(summary.compiler, "fixture-sweep");
+        assert.equal(summary.baseline.files, 100);
+
+        const [few, noEmit, same] = summary.variants;
+        assert.equal(few.status, "rejected");
+        assert.match(few.reason, /compiled 10 files, less than 50% of the baseline's 100/);
+        assert.equal(noEmit.status, "rejected");
+        assert.match(noEmit.reason, /emit time collapsed/);
+        assert.equal(same.status, "ok");
+        assert.deepEqual(same.delta.totalTime, { absolute: 0, percent: 0 });
+
+        // Every temporary tsconfig sat next to the target tsconfig, existed
+        // during the run, extended it and redirected the output.
+        const runs = readLog(log);
+        assert.equal(runs.length, 4);
+        for (const run of runs) {
+            assert.equal(path.dirname(run.project), realAppRoot);
+            assert.match(path.basename(run.project), /^tsconfig\.tsd-sweep-[a-z0-9-]+-\d+\.json$/);
+            assert.equal(run.exists, true);
+            assert.equal(run.config.extends, "./tsconfig.json");
+            assert.ok(!path.resolve(run.config.compilerOptions.outDir).startsWith(realAppRoot));
+            assert.equal(run.config.compilerOptions.incremental, false);
+        }
+        // The project's own outDir is excluded, as TypeScript does by default.
+        assert.deepEqual(runs[0].config.exclude.map((dir) => path.resolve(dir)), [path.join(realAppRoot, "build")]);
+        assert.equal(runs[1].config.compilerOptions.fixtureFewFiles, true);
+    });
+
+    test("--no-emit sets noEmit, passes the adapter's no-emit flag, and skips emit-only variants", () => {
+        const { result, outputDir, log } = adapterSweep(
+            [
+                { name: "removeComments=true", override: { removeComments: true }, category: "measure" },
+                { name: "same", override: { fixtureSame: true }, category: "measure" },
+            ],
+            "--no-emit",
+        );
+
+        assert.equal(result.status, 0, result.output);
+        const summary = readSummary(outputDir);
+        assert.equal(summary.emit, false);
+        assert.equal(summary.variants[0].status, "skipped");
+        assert.match(summary.variants[0].reason, /only changes emitted output; this sweep does not emit/);
+        assert.equal(summary.variants[1].status, "ok");
+
+        const runs = readLog(log);
+        assert.equal(runs.length, 2);
+        assert.ok(runs.every((run) => run.config.compilerOptions.noEmit === true && run.noEmitOption === true));
+    });
+
+    test("a baseline with compile errors stays the reference, and the sweep exits 1", () => {
+        const { result, outputDir } = adapterSweep(
+            [{ name: "same", override: { fixtureSame: true }, category: "measure" }],
+            "--fixture-errors", "2",
+        );
+
+        assert.equal(result.status, 1, result.output);
+        assert.match(result.stderr, /The baseline failed/);
+        const summary = readSummary(outputDir);
+        assert.equal(summary.baseline.status, "failed");
+        assert.equal(summary.baseline.compileErrors, 2);
+        assert.equal(summary.variants[0].status, "ok");
+    });
+
+    test("a variant that throws is skipped; a baseline that throws stops the sweep; no temporary tsconfig is left", () => {
+        const first = adapterSweep([
+            { name: "throws", override: { fixtureThrow: true }, category: "measure" },
+            { name: "same", override: { fixtureSame: true }, category: "measure" },
+        ]);
+
+        assert.equal(first.result.status, 0, first.result.output);
+        const [thrown, same] = readSummary(first.outputDir).variants;
+        assert.equal(thrown.status, "skipped");
+        assert.match(thrown.reason, /the run could not start: fixture run failed on purpose/);
+        assert.equal(same.status, "ok");
+        assertProjectUntouched();
+
+        const second = adapterSweep(
+            [{ name: "same", override: { fixtureSame: true }, category: "measure" }],
+            "--fixture-throw-all",
+        );
+
+        assert.equal(second.result.status, 1);
+        assert.match(second.result.output, /fixture run failed on purpose/);
+        assert.equal(fs.existsSync(path.join(second.outputDir, "sweep-summary.json")), false);
+        assertProjectUntouched();
+    });
+});
+
+describe("sweep temporary tsconfig", () => {
+    const { buildRunConfig } = require(path.join(dist, "sweep-tsconfig.js"));
+
+    test("without the TypeScript API, outDir is redirected and declarationDir and tsBuildInfoFile are unset", () => {
+        const runDirectory = path.join(ws.root, "run");
+        const config = buildRunConfig(
+            { configPath: path.join(appRoot, "tsconfig.json"), unreadable: "no TypeScript package found" },
+            { removeComments: true },
+            { runDirectory },
+            true,
+        );
+
+        assert.deepEqual(config, {
+            compilerOptions: {
+                removeComments: true,
+                outDir: path.join(runDirectory, "out", "emit"),
+                declarationDir: null,
+                tsBuildInfoFile: null,
+                noEmit: true,
+            },
+        });
+    });
+});
+
+describe("runSweep API", () => {
+    test("returns the summary and file paths without printing", async () => {
+        const { runSweep, DEFAULT_SWEEP_VARIANTS } = require(path.join(dist, "index.js"));
+        const outputDir = freshOutputDir("api");
+        const logs = [];
+        const original = console.log;
+        console.log = (...parts) => logs.push(parts.join(" "));
+        let outcome;
+        try {
+            outcome = await runSweep({
+                targetRoot: appRoot,
+                compiler: require(sweepAdapter),
+                variants: [{ name: "same", override: { fixtureSame: true }, category: "measure" }],
+                outputDir,
+                warmup: false,
+                quiet: true,
+            });
+        } finally {
+            console.log = original;
+        }
+
+        assert.deepEqual(logs, []);
+        assert.equal(outcome.exitCode, 0);
+        assert.equal(outcome.summary.variants[0].status, "ok");
+        assert.equal(outcome.files.outputDir, outputDir);
+        assert.ok(fs.existsSync(outcome.files.summaryJson));
+        assert.ok(fs.existsSync(outcome.files.summaryCsv));
+        assert.ok(fs.existsSync(outcome.files.compareHtml));
+        assertProjectUntouched();
+
+        // The default list has impact text on every measured variant and a reason on every skipped one.
+        assert.ok(DEFAULT_SWEEP_VARIANTS.length > 10);
+        for (const variant of DEFAULT_SWEEP_VARIANTS) {
+            assert.ok(variant.category === "measure" ? variant.impact : variant.reason, variant.name);
+        }
+    });
+
+    test("rejects invalid variants", async () => {
+        const { runSweep } = require(path.join(dist, "index.js"));
+        await assert.rejects(
+            runSweep({ targetRoot: appRoot, variants: [{ name: "baseline", override: { a: 1 }, category: "measure" }] }),
+            /"baseline" is reserved/,
+        );
+    });
+});

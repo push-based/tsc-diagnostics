@@ -87,7 +87,7 @@ interface TraceAnalysisData {
     error?: string;
 }
 
-function buildDateStamp(date: Date): string {
+export function buildDateStamp(date: Date): string {
     return date
         .toISOString()
         .replace(/:/g, "-")
@@ -105,7 +105,7 @@ function buildDateStamp(date: Date): string {
  * names and full report paths (`<stamp>/x.json` before `<stamp>_2/x.json`)
  * then sort chronologically as strings. A `-` would sort before `/`.
  */
-async function createRunDirectory(
+export async function createRunDirectory(
     baseDirectory: string,
     stamp: string,
 ): Promise<string> {
