@@ -57,6 +57,19 @@ export interface RunDiagnosticsResult {
         traceAnalysis?: string;
     };
 }
+export declare function buildDateStamp(date: Date): string;
+/**
+ * Creates and returns a new run folder `<base>/<stamp>`. When that folder
+ * exists already (a run started in the same second), it uses
+ * `<stamp>_2`, `<stamp>_3`, ... instead, so two runs never share a folder.
+ * Creating the folder without `recursive` fails when it exists, which also
+ * keeps concurrent processes apart.
+ *
+ * The separator is `_` because it sorts after `/` and `\`: both the folder
+ * names and full report paths (`<stamp>/x.json` before `<stamp>_2/x.json`)
+ * then sort chronologically as strings. A `-` would sort before `/`.
+ */
+export declare function createRunDirectory(baseDirectory: string, stamp: string): Promise<string>;
 /** The report name: `--name`, or the target root's folder name. */
 export declare function reportName(options: {
     name?: string;
