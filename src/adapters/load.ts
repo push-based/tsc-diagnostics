@@ -4,6 +4,7 @@ import process from "node:process";
 import { pathToFileURL } from "node:url";
 import type { CompilerAdapter } from "../adapter.types";
 import { tscAdapter } from "./tsc";
+import { UsageError } from "../usage-error";
 
 /** Package name prefix tried first for `--compiler <value>`. */
 export const ADAPTER_PACKAGE_PREFIX = "@push-based/tsc-diagnostics-";
@@ -48,7 +49,7 @@ function isOptionalFunction(value: unknown): boolean {
  */
 export function validateAdapter(candidate: unknown, source: string): CompilerAdapter {
     const fail = (problem: string): never => {
-        throw new Error(`Invalid compiler adapter from ${source}: ${problem}`);
+        throw new UsageError(`Invalid compiler adapter from ${source}: ${problem}`);
     };
 
     if (!isObject(candidate)) {
@@ -210,7 +211,7 @@ export function resolveAdapterModule(value: string, cwd: string = process.cwd())
         }
     }
 
-    throw new Error(
+    throw new UsageError(
         [
             `Could not find the compiler adapter "${value}" (resolved from ${cwd}). Tried:`,
             ...tried,
@@ -238,7 +239,7 @@ export async function loadAdapter(value: string, cwd: string = process.cwd()): P
         // `module` is node16, so this stays a real import() in the CommonJS output.
         loaded = await import(pathToFileURL(file).href);
     } catch (error) {
-        throw new Error(
+        throw new UsageError(
             `Could not load the compiler adapter "${value}" from ${file}: ${(error as Error).message}`,
         );
     }
@@ -246,7 +247,7 @@ export async function loadAdapter(value: string, cwd: string = process.cwd()): P
     const adapter = pickAdapterExport(loaded);
 
     if (!adapter) {
-        throw new Error(
+        throw new UsageError(
             `${file} (from --compiler "${value}") does not export a compiler adapter ` +
             "as `default` or `adapter`.",
         );

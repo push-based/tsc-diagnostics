@@ -7,6 +7,7 @@ import { DiagnosticsResult, ParsedMetric, reportCompiler, SUPPORTED_SCHEMA_VERSI
 import { expandGlobPattern, isGlobPattern } from "./glob";
 import { injectScriptData } from "./serialize-for-script";
 import { spliceMarkerBlock } from "./theme-splice";
+import { exitWithCliError, UsageError } from "./usage-error";
 
 interface CliOptions {
     inputPaths: string[];
@@ -70,7 +71,7 @@ function parseArgs(argv: string[]): CliOptions {
 
         if (arg === "-o" || arg === "--output") {
             if (!argv[i + 1] || argv[i + 1].startsWith("-")) {
-                throw new Error("Missing value for --output option");
+                throw new UsageError("Missing value for --output option");
             }
             outputFile = argv[++i];
         } else if (arg === "-r" || arg === "--recursive") {
@@ -78,7 +79,7 @@ function parseArgs(argv: string[]): CliOptions {
         } else if (arg === "--no-recursive") {
             recursive = false;
         } else if (arg.startsWith("-")) {
-            throw new Error(`Unknown option: ${arg}`);
+            throw new UsageError(`Unknown option: ${arg}`);
         } else {
             hasPositionalInputs = true;
             // Glob patterns may match report files or folders to scan
@@ -442,8 +443,5 @@ export async function runAggregateCli(args: string[]): Promise<void> {
 
 // Allow running this file directly (the `ts-diagnostics-aggregate` bin).
 if (require.main === module) {
-    runAggregateCli(process.argv.slice(2)).catch((error) => {
-        console.error("Unhandled error:", error);
-        process.exit(1);
-    });
+    runAggregateCli(process.argv.slice(2)).catch(exitWithCliError);
 }

@@ -396,6 +396,55 @@ describe("adapter capabilities and flags", () => {
         assert.ok(result.output.includes(`path ${path.join(realRoot, "does-not-exist")}: not found`), result.output);
     });
 
+    test("expected errors print one message without a stack trace", () => {
+        const stackLine = /^\s+at /m;
+        const cases = [
+            [["--compiler", "does-not-exist"], /^Could not find the compiler adapter "does-not-exist"/],
+            [["--no-such-flag"], /Unknown option: --no-such-flag/],
+            [["--name", "a/b"], /Invalid --name "a\/b"/],
+            [["--output-dir", "x", "-o", "y"], /--output-dir and -o\/--output-base cannot be combined/],
+        ];
+        for (const [args, message] of cases) {
+            const result = ws.diagnostics("packages/app", ...args);
+            assert.equal(result.status, 1, args.join(" "));
+            assert.match(result.stderr, message);
+            assert.doesNotMatch(result.output, /Unhandled error/, args.join(" "));
+            assert.doesNotMatch(result.output, stackLine, args.join(" "));
+        }
+    });
+
+    test("an adapter can throw a UsageError; any other error keeps its stack trace", () => {
+        const adapter = (name, error) => [
+            "module.exports = {",
+            `    name: ${JSON.stringify(name)},`,
+            "    supportsBuild: false,",
+            "    supportsTrace: false,",
+            `    run: async () => { ${error} },`,
+            "};",
+        ].join("\n");
+        // Created by name, as an adapter would without importing this package.
+        ws.write("adapters/usage.cjs", adapter("usage", 'const e = new Error("set FOO first"); e.name = "UsageError"; throw e;'));
+        ws.write("adapters/bug.cjs", adapter("bug", 'throw new Error("adapter bug");'));
+
+        const usage = ws.diagnostics("packages/app", "--compiler", path.join(ws.root, "adapters", "usage.cjs"));
+        assert.equal(usage.status, 1);
+        assert.match(usage.stderr, /^set FOO first$/m);
+        assert.doesNotMatch(usage.output, /Unhandled error|^\s+at /m);
+
+        const bug = ws.diagnostics("packages/app", "--compiler", path.join(ws.root, "adapters", "bug.cjs"));
+        assert.equal(bug.status, 1);
+        assert.match(bug.stderr, /Unhandled error: Error: adapter bug/);
+        assert.match(bug.stderr, /^\s+at /m);
+    });
+
+    test("UsageError is exported", () => {
+        const { UsageError } = require(dist);
+        const error = new UsageError("message");
+        assert.ok(error instanceof Error);
+        assert.equal(error.name, "UsageError");
+        assert.equal(error.message, "message");
+    });
+
     test("an adapter package named @push-based/tsc-diagnostics-<name> is found from the working directory", () => {
         // CommonJS with `exports.adapter`: import() exposes it as default.adapter.
         ws.write("node_modules/@push-based/tsc-diagnostics-canned/package.json", JSON.stringify({

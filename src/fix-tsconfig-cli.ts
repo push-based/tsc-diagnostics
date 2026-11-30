@@ -3,6 +3,7 @@
 import { existsSync } from "node:fs";
 import process from "node:process";
 import { auditTsconfigSettings, applyTsconfigFixes, printFixReport } from "./tsconfig-checks";
+import { UsageError } from "./usage-error";
 
 interface CliOptions {
     workspaceRoot: string;
@@ -47,7 +48,7 @@ function parseArgs(argv: string[]): CliOptions {
 
         if (arg === "-f" || arg === "--filter") {
             if (!argv[i + 1] || argv[i + 1].startsWith("-")) {
-                throw new Error("Missing value for --filter option");
+                throw new UsageError("Missing value for --filter option");
             }
             filter = argv[++i];
             continue;
@@ -59,14 +60,14 @@ function parseArgs(argv: string[]): CliOptions {
         }
 
         if (arg.startsWith("-")) {
-            throw new Error(`Unknown option: ${arg}`);
+            throw new UsageError(`Unknown option: ${arg}`);
         }
 
         positional.push(arg);
     }
 
     if (positional.length === 0) {
-        throw new Error(
+        throw new UsageError(
             "Missing required argument: <workspace-root>\n" +
             "Run 'tsc-diagnostics fix-tsconfig --help' for usage information."
         );

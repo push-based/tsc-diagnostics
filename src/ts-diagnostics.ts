@@ -14,6 +14,7 @@ import {
     runDiagnostics,
     validateReportName,
 } from "./run-diagnostics";
+import { UsageError } from "./usage-error";
 
 export { parseDiagnostics } from "./parse-diagnostics";
 export { renderReport } from "./render-report";
@@ -137,7 +138,7 @@ function requireValue(
     const value = args[index];
 
     if (!value) {
-        throw new Error(`Missing value for ${option}`);
+        throw new UsageError(`Missing value for ${option}`);
     }
 
     return value;
@@ -151,7 +152,7 @@ function parseMode(value: string): DiagnosticMode {
         return value;
     }
 
-    throw new Error(
+    throw new UsageError(
         `Invalid diagnostics mode "${value}". ` +
         'Expected "diagnostics" or "extendedDiagnostics".',
     );
@@ -162,7 +163,7 @@ function parseReportFormat(value: string): ReportFormat {
         return value;
     }
 
-    throw new Error(
+    throw new UsageError(
         `Invalid report format "${value}". ` +
         'Expected "html".',
     );
@@ -170,7 +171,7 @@ function parseReportFormat(value: string): ReportFormat {
 
 function parseName(value: string | undefined, option: string): string {
     if (value === undefined) {
-        throw new Error(`Missing value for ${option}`);
+        throw new UsageError(`Missing value for ${option}`);
     }
 
     return validateReportName(value, option);
@@ -258,7 +259,7 @@ function parseArgs(argv: string[], adapter: CompilerAdapter = tscAdapter): CliOp
     const targetRoot = ownArgs[0];
 
     if (!targetRoot || targetRoot.startsWith("-")) {
-        throw new Error(
+        throw new UsageError(
             "The first argument must be the TypeScript project root.",
         );
     }
@@ -381,7 +382,7 @@ function parseArgs(argv: string[], adapter: CompilerAdapter = tscAdapter): CliOp
                 const adapterOption = adapterOptionSpecs.get(argument);
 
                 if (!adapterOption) {
-                    throw new Error(describeUnknownOption(argument, adapter));
+                    throw new UsageError(describeUnknownOption(argument, adapter));
                 }
 
                 options.adapterOptions[adapterOption.name] =
@@ -405,7 +406,7 @@ function parseArgs(argv: string[], adapter: CompilerAdapter = tscAdapter): CliOp
     }
 
     if (options.outputDir && options.outputBase) {
-        throw new Error(
+        throw new UsageError(
             "--output-dir and -o/--output-base cannot be combined. " +
             "Use --output-dir for <dir>/<timestamp>/, or -o for <dir>/ts-diagnostics/<timestamp>/.",
         );
@@ -490,7 +491,7 @@ export async function runDiagnosticsMultiCli(args: string[]): Promise<void> {
             process.exitCode = 1;
             return;
         }
-        throw new Error("The first argument must be one or more project root(s).");
+        throw new UsageError("The first argument must be one or more project root(s).");
     }
 
     const optionArgs = argv.slice(argIndex);
@@ -504,7 +505,7 @@ export async function runDiagnosticsMultiCli(args: string[]): Promise<void> {
         targetRoots.length > 1 &&
         (ownOptionArgs.includes("-n") || ownOptionArgs.includes("--name"))
     ) {
-        throw new Error(
+        throw new UsageError(
             `-n/--name needs exactly one target root, but ${targetRoots.length} were given ` +
             `(${targetRoots.join(", ")}). Run each project separately to name its report.`,
         );

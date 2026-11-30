@@ -16,6 +16,7 @@ export type {
     RunDiagnosticsResult,
 } from "./run-diagnostics";
 export { parseDiagnostics } from "./parse-diagnostics";
+export { UsageError } from "./usage-error";
 export type {
     AdapterOptionSpec,
     CompilerAdapter,
