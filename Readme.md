@@ -100,6 +100,7 @@ npx tsc-diagnostics diagnostics <target-root...> [options] [-- <extra compiler a
 | `--compiler <name\|module>` | Compiler [adapter](#adapters) to run (default: `tsc`, built in). A name is looked up as the package `@push-based/tsc-diagnostics-<name>`, then as a package `<name>`, then as a path; see [How `--compiler` finds an adapter](#how---compiler-finds-an-adapter). The adapter can add its own options. |
 | `--trace` | Generate a TypeScript trace and run analyze-trace on it (see [Trace analysis](#trace-analysis)) |
 | `--analyze-trace` | Run analyze-trace. `--trace` turns this on already. |
+| `--no-analyze-trace` | With `--trace`: write the trace, but do not run analyze-trace |
 | `--allow-npx` | When `@typescript/analyze-trace` is not installed, download and run it with `npx --yes @typescript/analyze-trace`. Without this flag the analysis is skipped with a warning. |
 | `-o, --output-base <path>` | Parent directory for generated output (overrides `TSD_OUTPUT` env var) |
 | `--output-dir <path>` | Write the run folder directly into `<path>`: `<path>/<timestamp>/`, without a `ts-diagnostics/` folder. Overrides `TSD_OUTPUT`; cannot be combined with `-o`. |

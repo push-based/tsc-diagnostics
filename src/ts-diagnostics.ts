@@ -78,6 +78,7 @@ Options:
                              The adapter can add its own options
   --trace                    Generate a TypeScript trace (automatically runs analyze-trace)
   --analyze-trace            Explicitly enable analyze-trace (enabled by default with --trace)
+  --no-analyze-trace         Write the trace without running analyze-trace
   --allow-npx                When @typescript/analyze-trace is not installed, download and
                              run it with npx. Without this flag the analysis is skipped
                              with a warning; install the package to run it locally:
@@ -345,6 +346,10 @@ function parseArgs(argv: string[], adapter: CompilerAdapter = tscAdapter): CliOp
 
             case "--analyze-trace":
                 analyzeTrace = true;
+                break;
+
+            case "--no-analyze-trace":
+                analyzeTrace = false;
                 break;
 
             case "--allow-npx":

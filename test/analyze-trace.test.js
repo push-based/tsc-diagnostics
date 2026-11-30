@@ -144,6 +144,16 @@ describe("diagnostics --trace with @typescript/analyze-trace installed", () => {
         assert.equal(report.traceAnalysis.exitCode, 2);
         assert.match(result.stderr, /analyze-trace exited with code 2\./);
     });
+
+    test("--no-analyze-trace writes the trace without running the analyzer", () => {
+        const { result, folder, report, analysis } = traceRun("with-local/packages/app", ["--no-analyze-trace"]);
+        assert.equal(result.status, 0, result.output);
+        assert.equal(analysis, undefined);
+        assert.equal("traceAnalysis" in report, false);
+        assert.equal("warnings" in report, false);
+        assert.ok(fs.existsSync(path.join(folder, "trace.json")));
+        assert.doesNotMatch(result.output, /Running analyze-trace|Trace analysis|Warning/);
+    });
 });
 
 describe("diagnostics --trace without @typescript/analyze-trace installed", () => {
