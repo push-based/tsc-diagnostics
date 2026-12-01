@@ -84,12 +84,16 @@ npx tsc-diagnostics diagnostics <target-root...> [options] [-- <extra tsc args>]
 | Option | Description |
 |--------|-------------|
 | `-m, --mode <mode>` | Diagnostics mode: `diagnostics` or `extendedDiagnostics` (default: `diagnostics`) |
-| `-p, --project <path>` | Path to `tsconfig.json`, relative to target root |
+| `-p, --project <path>` | Path to `tsconfig.json`: an absolute path, or a path relative to the target root. Passed to tsc unchanged, with the target root as working directory. |
+| `-n, --name <name>` | Report name, used for `targetName` in the JSON and for the file names (default: the target root's folder name). Must not contain `/` or `\`. Only allowed with exactly one target root. |
+| `--note <text>` | Free-text label stored as `note` in the JSON report. Shown in the detail report and by [`compare`](#compare). |
 | `-f, --reportFormat <format>` | Report format: `html` (default: `html`) |
 | `--typescript <path>` | Path to the TypeScript package or tsc entrypoint |
 | `--trace` | Generate a TypeScript trace and run analyze-trace on it |
 | `--analyze-trace` | Run analyze-trace. `--trace` turns this on already. |
 | `-o, --output-base <path>` | Parent directory for generated output (overrides `TSD_OUTPUT` env var) |
+| `--output-dir <path>` | Write the run folder directly into `<path>`: `<path>/<timestamp>/`, without a `ts-diagnostics/` folder. Overrides `TSD_OUTPUT`; cannot be combined with `-o`. |
+| `--node-options <flags>` | Node.js flags for the compiler process, for example `"--max-old-space-size=8192"` or `"--cpu-prof --cpu-prof-dir=./profiles"`. Split on whitespace (no shell) and recorded in `command` in the JSON. |
 | `--build` | Run `tsc --build` instead of `tsc --project` |
 | `--pretty` | Keep tsc's colored, pretty-printed output |
 | `--fix` | Apply the [`fix-tsconfig`](#fix-tsconfig) fixes under the target root before running diagnostics |
@@ -123,6 +127,16 @@ npx tsc-diagnostics diagnostics "projects/*" --trace --fix
 export TSD_OUTPUT=./reports
 npx tsc-diagnostics diagnostics projects/lib-1 projects/lib-2 --mode extendedDiagnostics
 # All output: ./reports/ts-diagnostics/<timestamp>/
+
+# Name the report, label the run, choose the exact output folder,
+# and give the compiler more memory
+npx tsc-diagnostics diagnostics libs/ui \
+  -p "$PWD/libs/ui/tsconfig.lib.json" \
+  --name ui-lib \
+  --note "skipLibCheck on" \
+  --output-dir dist/tsc-diagnostics/libs/ui \
+  --node-options "--max-old-space-size=8192"
+# Output: dist/tsc-diagnostics/libs/ui/<timestamp>/ui-lib-ts-diagnostics.json
 ```
 
 When you pass more than one project, the CLI prints progress lines such as `[1/5] project-path...`. It ends with a summary such as `Total: 5 | ✓ Success: 4 | ✗ Failed: 1`, followed by each failed project and the reason, for example `• packages/app: TypeScript exited with code 2 (3 compile errors)`. Each project gets its own report folder.
@@ -284,14 +298,16 @@ npx tsc-diagnostics list --tsconfig ./tsconfig.json
 ```
 <target-root>/ts-diagnostics/
 └── YYYY-MM-DDTHH-MM-SS/
-    ├── <target-folder-name>-ts-diagnostics.json
-    ├── <target-folder-name>-ts-diagnostics.html
-    ├── <target-folder-name>-trace-analysis.txt   (with --trace)
-    ├── trace.json                              (with --trace)
-    └── types.json                              (with --trace)
+    ├── <name>-ts-diagnostics.json
+    ├── <name>-ts-diagnostics.html
+    ├── <name>-trace-analysis.txt   (with --trace)
+    ├── trace.json                  (with --trace)
+    └── types.json                  (with --trace)
 ```
 
-Each run gets its own timestamped folder, which holds both the diagnostics reports and the trace files. With `-o/--output-base` or the `TSD_OUTPUT` environment variable, the CLI creates the `ts-diagnostics/` folder there instead of in the target root.
+`<name>` is the target folder's name, or the value of `-n/--name`.
+
+Each run gets its own timestamped folder, which holds both the diagnostics reports and the trace files. When a run starts in the same second as an earlier run into the same place, its folder gets a suffix: `YYYY-MM-DDTHH-MM-SS_2`, `_3`, and so on, so folder names and report paths still sort chronologically. With `-o/--output-base` or the `TSD_OUTPUT` environment variable, the CLI creates the `ts-diagnostics/` folder there instead of in the target root. With `--output-dir <path>`, the timestamped folder is created directly in `<path>`.
 
 ### Output format
 
@@ -304,6 +320,7 @@ Each JSON file contains a `DiagnosticsResult` object:
   "targetRoot": "/absolute/path/to/project",
   "targetName": "project-name",
   "project": "tsconfig.json",
+  "note": "skipLibCheck on",
   "generatedAt": "2026-07-11T16:35:46.123Z",
   "command": ["node", "/path/to/tsc", "--project", "tsconfig.json", "--diagnostics", "--pretty", "false"],
   "cwd": "/absolute/path/to/project",

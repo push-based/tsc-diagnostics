@@ -4915,7 +4915,25 @@ function renderDetailReport(report) {
 }
 
 function reportLabel(report, name = report.targetName) {
-  return `${name}${report.project ? `/${report.project}` : ""}`;
+  return `${name}${report.project ? `/${projectLabel(report)}` : ""}`;
+}
+
+// The -p tsconfig as given, or relative to the target root when it was given
+// as an absolute path (POSIX or Windows).
+function projectLabel(report) {
+  const project = String(report.project ?? "");
+  const isAbsolutePath = (value) => /^([\\/]|[A-Za-z]:[\\/])/.test(value);
+  if (!isAbsolutePath(project) || !report.targetRoot) return project;
+  const windows = /^[A-Za-z]:/.test(project);
+  const parts = (value) => String(value).split(/[\\/]+/).filter(Boolean)
+    .map((part) => (windows ? part.toLowerCase() : part));
+  const from = parts(report.targetRoot);
+  const toOriginal = project.split(/[\\/]+/).filter(Boolean);
+  const to = parts(project);
+  let common = 0;
+  while (common < from.length && common < to.length && from[common] === to[common]) common++;
+  const label = [...from.slice(common).map(() => ".."), ...toOriginal.slice(common)].join("/");
+  return label || project;
 }
 
 // One distinct label per report. Projects in different folders can share a

@@ -26,10 +26,18 @@ export interface CliOptions {
     targetRoot: string;
     mode: DiagnosticMode;
     project?: string;
+    /** Report name; defaults to the target root's folder name. */
+    name?: string;
+    /** Free-text label stored in the JSON report. */
+    note?: string;
     typescriptPath?: string;
     trace: boolean;
     analyzeTrace: boolean;
     outputBase?: string;
+    /** Exact parent of the run folder: `<outputDir>/<timestamp>/`. */
+    outputDir?: string;
+    /** Node.js flags inserted before the compiler CLI path. */
+    nodeOptions: string[];
     build: boolean;
     reportFormat: ReportFormat | null;
     pretty: boolean;
@@ -59,12 +67,19 @@ Modes:
 
 Options:
   -m, --mode <mode>          Diagnostics mode to run
-  -p, --project <path>       Path to tsconfig.json, relative to target root
+  -p, --project <path>       Path to tsconfig.json: absolute, or relative to the target root
+  -n, --name <name>          Report name (default: the target root's folder name).
+                             Only with a single target root
+  --note <text>              Free-text label stored in the report (shown by compare)
   -f, --reportFormat <format> Format of the report to generate (default: html)
   --typescript <path>        Path to the TypeScript package or tsc entrypoint
   --trace                    Generate a TypeScript trace (automatically runs analyze-trace)
   --analyze-trace            Explicitly enable analyze-trace (enabled by default with --trace)
   -o, --output-base <path>   Parent directory for generated output (overrides TSD_OUTPUT env var)
+  --output-dir <path>        Write the run folder directly into <path>, without a
+                             ts-diagnostics/ folder (overrides TSD_OUTPUT; not with -o)
+  --node-options <flags>     Node.js flags for the compiler process, split on whitespace,
+                             e.g. "--max-old-space-size=8192"
   --build                    Run TypeScript in build mode
   --pretty                   Preserve pretty compiler output
   --fix                      Apply tsconfig performance fixes before diagnostics
@@ -73,9 +88,11 @@ Options:
 Environment Variables:
   TSD_OUTPUT  Parent directory for all reports (default: ./ts-diagnostics per project)
 
-Output (output-base defaults to the target root):
-  <output-base>/ts-diagnostics/<timestamp>/<target-name>-ts-diagnostics.json
-  <output-base>/ts-diagnostics/<timestamp>/<target-name>-ts-diagnostics.html
+Output (output-base defaults to the target root; <name> defaults to the target folder name):
+  <output-base>/ts-diagnostics/<timestamp>/<name>-ts-diagnostics.json
+  <output-base>/ts-diagnostics/<timestamp>/<name>-ts-diagnostics.html
+  With --output-dir: <output-dir>/<timestamp>/<name>-ts-diagnostics.json|html
+  A run that starts in the same second as an earlier one gets <timestamp>_2, _3, ...
 
 Examples:
   tsc-diagnostics diagnostics ./projects/test-lib-1 \\
@@ -101,6 +118,13 @@ Examples:
   tsc-diagnostics diagnostics "projects/test-*" --mode extendedDiagnostics
 
   tsc-diagnostics diagnostics "packages/*" -p tsconfig.prod.json --trace
+
+  tsc-diagnostics diagnostics ./libs/ui \\
+    -p /repo/libs/ui/tsconfig.lib.json \\
+    --name ui-lib \\
+    --note "skipLibCheck on" \\
+    --output-dir /repo/dist/tsc-diagnostics/libs/ui \\
+    --node-options "--max-old-space-size=8192"
 `.trim());
 }
 
@@ -143,6 +167,28 @@ function parseReportFormat(value: string): ReportFormat {
     );
 }
 
+function parseName(value: string | undefined, option: string): string {
+    if (value === undefined) {
+        throw new Error(`Missing value for ${option}`);
+    }
+
+    if (value.trim() === "") {
+        throw new Error(`${option} must not be empty.`);
+    }
+
+    if (/[\\/]/.test(value)) {
+        throw new Error(
+            `Invalid ${option} "${value}": the name must not contain "/" or "\\".`,
+        );
+    }
+
+    return value;
+}
+
+function parseNodeOptions(value: string): string[] {
+    return value.split(/\s+/).filter(Boolean);
+}
+
 function parseArgs(argv: string[]): CliOptions {
     if (
         argv.length === 0 ||
@@ -183,6 +229,7 @@ function parseArgs(argv: string[]): CliOptions {
         build: false,
         pretty: false,
         fix: false,
+        nodeOptions: [],
         extraArgs,
     };
 
@@ -200,6 +247,19 @@ function parseArgs(argv: string[]): CliOptions {
             case "-p":
             case "--project":
                 options.project = requireValue(
+                    ownArgs,
+                    ++index,
+                    argument,
+                );
+                break;
+
+            case "-n":
+            case "--name":
+                options.name = parseName(ownArgs[++index], argument);
+                break;
+
+            case "--note":
+                options.note = requireValue(
                     ownArgs,
                     ++index,
                     argument,
@@ -236,6 +296,20 @@ function parseArgs(argv: string[]): CliOptions {
                 );
                 break;
 
+            case "--output-dir":
+                options.outputDir = resolve(
+                    requireValue(ownArgs, ++index, argument),
+                );
+                break;
+
+            case "--node-options":
+                options.nodeOptions.push(
+                    ...parseNodeOptions(
+                        requireValue(ownArgs, ++index, argument),
+                    ),
+                );
+                break;
+
             case "--build":
                 options.build = true;
                 break;
@@ -265,8 +339,16 @@ function parseArgs(argv: string[]): CliOptions {
         options.analyzeTrace = true;
     }
 
-    // Apply environment variable for output path if not provided via CLI
-    if (!options.outputBase && TSD_OUTPUT) {
+    if (options.outputDir && options.outputBase) {
+        throw new Error(
+            "--output-dir and -o/--output-base cannot be combined. " +
+            "Use --output-dir for <dir>/<timestamp>/, or -o for <dir>/ts-diagnostics/<timestamp>/.",
+        );
+    }
+
+    // Apply environment variable for output path if not provided via CLI.
+    // --output-dir wins over TSD_OUTPUT.
+    if (!options.outputBase && !options.outputDir && TSD_OUTPUT) {
         options.outputBase = isAbsolute(TSD_OUTPUT)
             ? TSD_OUTPUT
             : resolve(process.cwd(), TSD_OUTPUT);
@@ -550,6 +632,45 @@ function buildDateStamp(date: Date): string {
         .replace(/\..+$/, "");
 }
 
+/**
+ * Creates and returns a new run folder `<base>/<stamp>`. When that folder
+ * exists already (a run started in the same second), it uses
+ * `<stamp>_2`, `<stamp>_3`, ... instead, so two runs never share a folder.
+ * Creating the folder without `recursive` fails when it exists, which also
+ * keeps concurrent processes apart.
+ *
+ * The separator is `_` because it sorts after `/` and `\`: both the folder
+ * names and full report paths (`<stamp>/x.json` before `<stamp>_2/x.json`)
+ * then sort chronologically as strings. A `-` would sort before `/`.
+ */
+async function createRunDirectory(
+    baseDirectory: string,
+    stamp: string,
+): Promise<string> {
+    await mkdir(baseDirectory, { recursive: true });
+
+    for (let attempt = 1; ; attempt += 1) {
+        const runDirectory = resolve(
+            baseDirectory,
+            attempt === 1 ? stamp : `${stamp}_${attempt}`,
+        );
+
+        try {
+            await mkdir(runDirectory);
+            return runDirectory;
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+                throw error;
+            }
+        }
+    }
+}
+
+/** The report name: `--name`, or the target root's folder name. */
+function reportName(options: CliOptions): string {
+    return options.name ?? basename(options.targetRoot);
+}
+
 interface TraceAnalysisResult {
     command: string[];
     exitCode: number | null;
@@ -622,8 +743,10 @@ async function runDiagnostics(
     const compilerArgs =
         buildCompilerArguments(options, tracePath);
 
+    // Built once, so the recorded command is exactly what is spawned.
     const command = [
         process.execPath,
+        ...options.nodeOptions,
         typescriptCliPath,
         ...compilerArgs,
     ];
@@ -634,11 +757,8 @@ async function runDiagnostics(
     return new Promise<DiagnosticsResult>(
         (resolveRun, reject) => {
             const child = spawn(
-                process.execPath,
-                [
-                    typescriptCliPath,
-                    ...compilerArgs,
-                ],
+                command[0],
+                command.slice(1),
                 {
                     cwd: options.targetRoot,
                     env: {
@@ -714,10 +834,9 @@ async function runDiagnostics(
                             schemaVersion: 1,
                             mode: options.mode,
                             targetRoot: options.targetRoot,
-                            targetName: basename(
-                                options.targetRoot,
-                            ),
+                            targetName: reportName(options),
                             ...(options.project && options.project !== 'tsconfig.lib.json' ? { project: options.project } : {}),
+                            ...(options.note !== undefined ? { note: options.note } : {}),
                             generatedAt:
                                 finishedAt.toISOString(),
                             command,
@@ -807,43 +926,37 @@ function describeCompilerFailure(result: DiagnosticsResult): string {
 export async function runDiagnosticsCli(args: string[]): Promise<DiagnosticsResult> {
     const options = parseArgs(args);
 
-    const targetName = basename(
-        options.targetRoot,
-    );
+    const targetName = reportName(options);
 
     const typescriptCliPath =
         findTypeScriptCli(options);
 
-    const baseOutputDirectory = resolve(
-        options.outputBase ?? options.targetRoot,
-        `ts-diagnostics`,
-    );
-
-    const runStamp = buildDateStamp(new Date());
-
-    const runOutputDirectory = resolve(
-        baseOutputDirectory,
-        runStamp,
-    );
-
-    const tracePathForRun = options.trace
-        ? runOutputDirectory
-        : undefined;
+    const baseOutputDirectory =
+        options.outputDir ??
+        resolve(
+            options.outputBase ?? options.targetRoot,
+            `ts-diagnostics`,
+        );
 
     const runOptions: CliOptions = {
         ...options,
         trace: options.trace,
     };
 
-    if (options.analyzeTrace && !tracePathForRun) {
+    if (options.analyzeTrace && !options.trace) {
         throw new Error(
             "--analyze-trace requires --trace flag.",
         );
     }
 
-    await mkdir(runOutputDirectory, {
-        recursive: true,
-    });
+    const runOutputDirectory = await createRunDirectory(
+        baseOutputDirectory,
+        buildDateStamp(new Date()),
+    );
+
+    const tracePathForRun = options.trace
+        ? runOutputDirectory
+        : undefined;
 
     let fixReport: DiagnosticsResult["fixReport"] | undefined;
 
@@ -1050,6 +1163,21 @@ export async function runDiagnosticsMultiCli(args: string[]): Promise<void> {
     }
 
     const optionArgs = argv.slice(argIndex);
+
+    // Every project would get the same report name. Only options before `--`
+    // count; after it, arguments belong to the compiler.
+    const separatorIndex = optionArgs.indexOf("--");
+    const ownOptionArgs =
+        separatorIndex >= 0 ? optionArgs.slice(0, separatorIndex) : optionArgs;
+    if (
+        targetRoots.length > 1 &&
+        (ownOptionArgs.includes("-n") || ownOptionArgs.includes("--name"))
+    ) {
+        throw new Error(
+            `-n/--name needs exactly one target root, but ${targetRoots.length} were given ` +
+            `(${targetRoots.join(", ")}). Run each project separately to name its report.`,
+        );
+    }
 
     // Single project: run normally (with the expanded path, not the raw pattern)
     // and pass tsc's exit code through.
