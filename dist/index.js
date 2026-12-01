@@ -14,7 +14,7 @@ var __exportStar = (this && this.__exportStar) || function(m, exports) {
     for (var p in m) if (p !== "default" && !Object.prototype.hasOwnProperty.call(exports, p)) __createBinding(exports, m, p);
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.CompareInputError = exports.runCompare = exports.SWEEP_RULES = exports.validateSweepVariants = exports.DEFAULT_SWEEP_VARIANTS = exports.runSweep = exports.parseDiagnostics = exports.runDiagnostics = void 0;
+exports.UsageError = exports.CompareInputError = exports.runCompare = exports.SWEEP_RULES = exports.validateSweepVariants = exports.DEFAULT_SWEEP_VARIANTS = exports.runSweep = exports.parseDiagnostics = exports.runDiagnostics = void 0;
 /**
  * Programmatic API of @push-based/tsc-diagnostics.
  *
@@ -41,4 +41,6 @@ Object.defineProperty(exports, "SWEEP_RULES", { enumerable: true, get: function 
 var compare_reports_1 = require("./compare-reports");
 Object.defineProperty(exports, "runCompare", { enumerable: true, get: function () { return compare_reports_1.runCompare; } });
 Object.defineProperty(exports, "CompareInputError", { enumerable: true, get: function () { return compare_reports_1.CompareInputError; } });
+var usage_error_1 = require("./usage-error");
+Object.defineProperty(exports, "UsageError", { enumerable: true, get: function () { return usage_error_1.UsageError; } });
 __exportStar(require("./utils"), exports);

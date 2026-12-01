@@ -21,6 +21,7 @@ export { SWEEP_RULES } from "./sweep-summary";
 export type { SweepMetricDelta, SweepMetricKey, SweepRow, SweepStatus, SweepSummary, } from "./sweep-summary";
 export { runCompare, CompareInputError } from "./compare-reports";
 export type { RunCompareOptions, RunCompareResult } from "./compare-reports";
+export { UsageError } from "./usage-error";
 export type { AdapterOptionSpec, CompilerAdapter, CompilerContext, CompilerRunOutput, } from "./adapter.types";
 export type { DiagnosticMode, DiagnosticsMetrics, DiagnosticsResult, KnownMetricKey, MetricUnit, ParsedMetric, } from "./diagnostic.types";
 export * from "./utils";

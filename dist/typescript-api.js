@@ -5,8 +5,12 @@ exports.loadTypeScriptApi = loadTypeScriptApi;
 exports.loadTypeScriptApiOrExit = loadTypeScriptApiOrExit;
 const node_module_1 = require("node:module");
 const node_path_1 = require("node:path");
-/** Thrown when the installed `typescript` package has no usable JavaScript API. */
-class TypeScriptApiError extends Error {
+const usage_error_1 = require("./usage-error");
+/**
+ * Thrown when the installed `typescript` package has no usable JavaScript API.
+ * It is a `UsageError`, so the CLI prints the message without a stack trace.
+ */
+class TypeScriptApiError extends usage_error_1.UsageError {
     constructor(message) {
         super(message);
         this.name = "TypeScriptApiError";

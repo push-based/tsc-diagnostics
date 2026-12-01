@@ -1,8 +1,12 @@
 import type ts from "typescript";
+import { UsageError } from "./usage-error";
 /** The TypeScript compiler API, as TypeScript 5 and 6 provide it. */
 export type TypeScriptApi = typeof ts;
-/** Thrown when the installed `typescript` package has no usable JavaScript API. */
-export declare class TypeScriptApiError extends Error {
+/**
+ * Thrown when the installed `typescript` package has no usable JavaScript API.
+ * It is a `UsageError`, so the CLI prints the message without a stack trace.
+ */
+export declare class TypeScriptApiError extends UsageError {
     constructor(message: string);
 }
 /**

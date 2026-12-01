@@ -27,6 +27,7 @@ const node_fs_1 = require("node:fs");
 const node_module_1 = require("node:module");
 const node_path_1 = require("node:path");
 const node_process_1 = __importDefault(require("node:process"));
+const usage_error_1 = require("./usage-error");
 function hasConfigApi(value) {
     const api = value;
     return (typeof api?.getParsedCommandLineOfConfigFile === "function" &&
@@ -316,13 +317,13 @@ function readJsonFile(file, what) {
         text = (0, node_fs_1.readFileSync)(file, "utf8");
     }
     catch (error) {
-        throw new Error(`Cannot read ${what} ${file}: ${error.message}`);
+        throw new usage_error_1.UsageError(`Cannot read ${what} ${file}: ${error.message}`);
     }
     try {
         return JSON.parse(text);
     }
     catch (error) {
-        throw new Error(`${what} ${file} is not valid JSON: ${error.message}`);
+        throw new usage_error_1.UsageError(`${what} ${file} is not valid JSON: ${error.message}`);
     }
 }
 /** True when `child` is `parent` or inside it. */

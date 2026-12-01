@@ -23,6 +23,7 @@ const parse_diagnostics_1 = require("./parse-diagnostics");
 const render_report_1 = require("./render-report");
 const trace_analysis_1 = require("./trace-analysis");
 const tsconfig_checks_1 = require("./tsconfig-checks");
+const typescript_api_1 = require("./typescript-api");
 const metric_utils_1 = require("./utils/metric-utils");
 const usage_error_1 = require("./usage-error");
 function buildDateStamp(date) {
@@ -265,6 +266,9 @@ async function runDiagnostics(runOptions) {
     if (trace && !adapter.supportsTrace) {
         throw new usage_error_1.UsageError(`The "${adapter.name}" compiler adapter does not support --trace.`);
     }
+    // --fix needs the TypeScript JavaScript API; fail before writing anything.
+    if (runOptions.fix)
+        (0, typescript_api_1.loadTypeScriptApi)();
     const targetName = reportName({ name: runOptions.name, targetRoot });
     const baseOutputDirectory = runOptions.outputDir !== undefined
         ? (0, node_path_1.resolve)(runOptions.outputDir)

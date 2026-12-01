@@ -9,6 +9,7 @@ exports.isEmitOnlyVariant = isEmitOnlyVariant;
 exports.isIncrementalVariant = isIncrementalVariant;
 exports.validateSweepVariants = validateSweepVariants;
 exports.filterSweepVariants = filterSweepVariants;
+const usage_error_1 = require("./usage-error");
 /**
  * Compiler options that only change what is written, not what is
  * type-checked. A variant made only of these is an emit-only variant.
@@ -245,13 +246,13 @@ function describeEntry(index, entry) {
 function validateSweepVariants(value, source = "the variant list") {
     const list = isPlainObject(value) && Array.isArray(value.variants) ? value.variants : value;
     if (!Array.isArray(list)) {
-        throw new Error(`Invalid ${source}: expected an array of variants, or { "variants": [...] }.`);
+        throw new usage_error_1.UsageError(`Invalid ${source}: expected an array of variants, or { "variants": [...] }.`);
     }
     const names = new Set();
     const variants = [];
     list.forEach((entry, index) => {
         const fail = (problem) => {
-            throw new Error(`Invalid ${source}, ${describeEntry(index, entry)}: ${problem}`);
+            throw new usage_error_1.UsageError(`Invalid ${source}, ${describeEntry(index, entry)}: ${problem}`);
         };
         if (!isPlainObject(entry)) {
             fail("must be an object.");
@@ -308,7 +309,7 @@ function validateSweepVariants(value, source = "the variant list") {
         });
     });
     if (variants.length === 0) {
-        throw new Error(`Invalid ${source}: it has no variants.`);
+        throw new usage_error_1.UsageError(`Invalid ${source}: it has no variants.`);
     }
     return variants;
 }

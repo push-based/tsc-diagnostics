@@ -23,6 +23,7 @@ const sweep_summary_1 = require("./sweep-summary");
 const sweep_tsconfig_1 = require("./sweep-tsconfig");
 const sweep_variants_1 = require("./sweep-variants");
 const ts_diagnostics_1 = require("./ts-diagnostics");
+const usage_error_1 = require("./usage-error");
 /** Temporary files of running sweeps, removed on SIGINT/SIGTERM. */
 const pendingCleanup = new Set();
 function cleanupPending() {
@@ -108,7 +109,7 @@ function emptyRow(variant) {
  */
 async function runSweep(options) {
     if (!options || typeof options.targetRoot !== "string" || options.targetRoot === "") {
-        throw new Error("runSweep needs a targetRoot.");
+        throw new usage_error_1.UsageError("runSweep needs a targetRoot.");
     }
     const quiet = options.quiet ?? false;
     const log = (...parts) => {
@@ -116,16 +117,16 @@ async function runSweep(options) {
             console.log(...parts);
     };
     if (options.build) {
-        throw new Error("sweep does not support --build: project references are not inherited " +
+        throw new usage_error_1.UsageError("sweep does not support --build: project references are not inherited " +
             "through \"extends\", so the temporary tsconfig files would compile something else.");
     }
     const targetRoot = (0, node_path_1.resolve)(options.targetRoot);
     if (!(0, node_fs_1.existsSync)(targetRoot) || !(0, node_fs_1.statSync)(targetRoot).isDirectory()) {
-        throw new Error(`Target root ${targetRoot} is not a folder.`);
+        throw new usage_error_1.UsageError(`Target root ${targetRoot} is not a folder.`);
     }
     const configPath = resolveTargetConfig(targetRoot, options.project ?? "tsconfig.json");
     if (!(0, node_fs_1.existsSync)(configPath) || !(0, node_fs_1.statSync)(configPath).isFile()) {
-        throw new Error(`tsconfig not found: ${configPath}`);
+        throw new usage_error_1.UsageError(`tsconfig not found: ${configPath}`);
     }
     const name = (0, run_diagnostics_1.validateReportName)(options.name ?? `${(0, node_path_1.basename)(targetRoot)}-sweep`, "name");
     const mode = options.mode ?? "extendedDiagnostics";
@@ -134,7 +135,7 @@ async function runSweep(options) {
         : [...sweep_variants_1.DEFAULT_SWEEP_VARIANTS];
     const selected = (0, sweep_variants_1.filterSweepVariants)(variants, options.only ?? []);
     if (selected.length === 0) {
-        throw new Error(`--only ${(options.only ?? []).join(",")} matches no variant. ` +
+        throw new usage_error_1.UsageError(`--only ${(options.only ?? []).join(",")} matches no variant. ` +
             `Variants: ${variants.map((variant) => variant.name).join(", ")}`);
     }
     const adapter = await (0, run_diagnostics_1.resolveCompiler)(options.compiler);
@@ -260,7 +261,7 @@ async function runSweep(options) {
         };
         progress(baseline.row);
         if (!(0, sweep_summary_1.hasStatistics)(baseline.row)) {
-            throw new Error(`The baseline printed no statistics, so there is nothing to compare against. ` +
+            throw new usage_error_1.UsageError(`The baseline printed no statistics, so there is nothing to compare against. ` +
                 `Report: ${baselineRun.files.json}`);
         }
         const rows = [];
@@ -423,7 +424,7 @@ Examples:
 function requireValue(args, index, option) {
     const value = args[index];
     if (value === undefined || value === "") {
-        throw new Error(`Missing value for ${option}`);
+        throw new usage_error_1.UsageError(`Missing value for ${option}`);
     }
     return value;
 }
@@ -434,7 +435,7 @@ async function parseSweepArgs(argv) {
     const extraArgs = separatorIndex >= 0 ? argv.slice(separatorIndex + 1) : [];
     const targetRoot = ownArgs[0];
     if (!targetRoot || targetRoot.startsWith("-")) {
-        throw new Error("The first argument must be the project root (the folder the compiler runs in).");
+        throw new usage_error_1.UsageError("The first argument must be the project root (the folder the compiler runs in).");
     }
     const adapter = await (0, load_1.loadAdapter)((0, ts_diagnostics_1.findCompilerArgument)(ownArgs.slice(1)));
     const adapterOptionSpecs = new Map((adapter.options ?? []).map((option) => [`--${option.name}`, option]));
@@ -461,7 +462,7 @@ async function parseSweepArgs(argv) {
             case "--mode": {
                 const mode = requireValue(ownArgs, ++index, argument);
                 if (mode !== "diagnostics" && mode !== "extendedDiagnostics") {
-                    throw new Error(`Invalid diagnostics mode "${mode}". Expected "diagnostics" or "extendedDiagnostics".`);
+                    throw new usage_error_1.UsageError(`Invalid diagnostics mode "${mode}". Expected "diagnostics" or "extendedDiagnostics".`);
                 }
                 options.mode = mode;
                 break;
@@ -503,7 +504,7 @@ async function parseSweepArgs(argv) {
             default: {
                 const spec = adapterOptionSpecs.get(argument);
                 if (!spec) {
-                    throw new Error(`Unknown option for sweep: ${argument}`);
+                    throw new usage_error_1.UsageError(`Unknown option for sweep: ${argument}`);
                 }
                 options.adapterOptions[spec.name] =
                     spec.type === "boolean" ? true : requireValue(ownArgs, ++index, argument);
