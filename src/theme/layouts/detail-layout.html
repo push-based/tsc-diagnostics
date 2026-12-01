@@ -905,13 +905,13 @@ function commandLineLabel(command) {
 
     let currentReport = null;
 
-    // The compile errors tsc printed, one line each. Same rule as
+    // The compile errors the compiler printed, one line each. Same rule as
     // findCompileErrors() in src/utils/metric-utils.ts.
     function compileErrorLines(report) {
         return `${report.stdout ?? ""}\n${report.stderr ?? ""}`
             .split(/\r?\n/)
             .map(line => line.replace(/\u001b\[[0-9;]*m/g, "").trimEnd())
-            .filter(line => /^(?:\S.*?(?:\(\d+,\d+\): |:\d+:\d+ - ))?error TS\d+:/.test(line));
+            .filter(line => /^(?:\S.*?(?:\(\d+,\d+\): |:\d+:\d+ - ))?error [A-Z]+\d+:/.test(line));
     }
 
     // The compiler and mode that produced the metrics, e.g. "tsc --extendedDiagnostics".

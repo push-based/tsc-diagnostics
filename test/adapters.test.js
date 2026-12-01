@@ -328,9 +328,29 @@ describe("adapter teardown", () => {
     test("runs after a failing compile, and the report is written", () => {
         const { result, outputDir, marker } = runFailing("compile");
         assert.equal(result.status, 2, result.output);
-        assert.match(result.stderr, /fixture-mode-b exited with code 2 \(1 compile error\)/);
+        assert.match(result.stderr, /fixture-mode-b exited with code 2 \(2 compile errors\)/);
         assert.equal(readJson(onlyReport(outputDir)).exitCode, 2);
         assert.deepEqual(readMarker(marker), [{ steps: ["setup", "run", "validate", "teardown"] }]);
+    });
+
+    test("errors with the compiler's own code prefix are counted and listed", () => {
+        const { result, outputDir } = runFailing("compile");
+        assert.equal(result.status, 2, result.output);
+
+        // Console summary, analysis and HTML notice agree: the TS error and
+        // the FX error count, the FX warning does not.
+        const { findCompileErrors } = require(dist);
+        const report = readJson(onlyReport(outputDir));
+        assert.deepEqual(findCompileErrors(report), [
+            "src/index.ts(1,7): error TS2322: Type 'string' is not assignable to type 'number'.",
+            "src/view.html(3,9): error FX8001: 'fx-card' is not a known element.",
+        ]);
+
+        const notice = renderReportPage(onlyReport(outputDir, "html"))("#compileFailureNotice");
+        assert.equal(notice.classList.contains("hidden"), false, "notice is shown");
+        assert.match(notice.innerHTML, /fixture-mode-b exited with code 2 \(2 compile errors\)/);
+        assert.match(notice.innerHTML, /error FX8001/);
+        assert.doesNotMatch(notice.innerHTML, /FX8101/);
     });
 
     test("runs after run() throws, and no report or run folder is left", () => {

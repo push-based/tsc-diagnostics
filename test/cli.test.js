@@ -187,6 +187,26 @@ describe("metric parsing", () => {
         ]);
         assert.deepEqual(findCompileErrors({ stdout: STATISTICS.join("\n"), stderr: "" }), []);
     });
+
+    test("findCompileErrors accepts error codes with another prefix than TS", () => {
+        const errors = [
+            "src/view.html(3,9): error FX8001: 'fx-card' is not a known element.",
+            "src/view.html:3:9 - error FX8001: 'fx-card' is not a known element.",
+            "error ABC12: Not tied to a file.",
+        ];
+        const notErrors = [
+            "src/view.html(4,1): warning FX8101: Unused attribute.",
+            "error: the build failed",
+            "error fx8001: lower-case prefix",
+            "error 8001: no prefix",
+            "  error FX8001: indented continuation line",
+            "The message mentions error FX8001: in the middle.",
+        ];
+        const stdout = [...errors, ...notErrors, ...STATISTICS].join("\n");
+        assert.deepEqual(findCompileErrors({ stdout, stderr: "" }), errors);
+        // Lines that are not errors are not statistics either.
+        assert.deepEqual(Object.keys(parseDiagnostics(stdout)), STATISTIC_KEYS);
+    });
 });
 
 describe("diagnostics command", () => {

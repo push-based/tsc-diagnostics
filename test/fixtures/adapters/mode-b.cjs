@@ -49,7 +49,14 @@ module.exports = {
             exitCode: failed ? 2 : 0,
             signal: null,
             stdout: failed
-                ? `src/index.ts(1,7): error TS2322: Type 'string' is not assignable to type 'number'.\n${STATISTICS}\n`
+                ? [
+                      "src/index.ts(1,7): error TS2322: Type 'string' is not assignable to type 'number'.",
+                      // An error code with the compiler's own prefix, in tsc's format.
+                      "src/view.html(3,9): error FX8001: 'fx-card' is not a known element.",
+                      "src/view.html(4,1): warning FX8101: Unused attribute.",
+                      STATISTICS,
+                      "",
+                  ].join("\n")
                 : `${STATISTICS}\n`,
             stderr: "",
         };
