@@ -208,6 +208,7 @@ describe("diagnostics --compiler <angular adapter>", () => {
 
         assert.notEqual(run.status, 0);
         assert.match(run.stderr, /does not accept arguments after -- \(got: --strict\)/);
+        assert.doesNotMatch(run.stderr, /Unhandled error|^\s+at /m);
         assert.deepEqual(leftoverEmitDirs(), []);
     });
 
@@ -228,6 +229,7 @@ describe("diagnostics --compiler <angular adapter>", () => {
 
             assert.notEqual(run.status, 0);
             assert.match(run.stderr, /could not find @angular\/compiler-cli from /);
+            assert.doesNotMatch(run.stderr, /Unhandled error|^\s+at /m);
             assert.deepEqual(leftoverEmitDirs(), []);
         } finally {
             rmSync(project, { recursive: true, force: true });

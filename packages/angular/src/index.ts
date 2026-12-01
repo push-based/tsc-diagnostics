@@ -37,12 +37,23 @@ function noEmit(ctx: CompilerContext): boolean {
     return ctx.adapterOptions["no-emit"] === true;
 }
 
+/**
+ * An error for the person running the command. Core's CLI prints an error
+ * named "UsageError" without a stack trace; naming it here avoids a run-time
+ * import of core.
+ */
+function usageError(message: string): Error {
+    const error = new Error(message);
+    error.name = "UsageError";
+    return error;
+}
+
 /** Throws a readable error when the project cannot load `@angular/compiler-cli`. */
 function assertCompilerCliInstalled(targetRoot: string): void {
     try {
         createRequire(join(targetRoot, "noop.js")).resolve("@angular/compiler-cli/package.json");
     } catch {
-        throw new Error(
+        throw usageError(
             `The Angular adapter could not find @angular/compiler-cli from ${targetRoot}. ` +
             "Install it in the project (it is a peer dependency of @push-based/tsc-diagnostics-angular).",
         );
@@ -64,7 +75,7 @@ export const adapter: CompilerAdapter = {
 
     async setup(ctx) {
         if (ctx.extraArgs.length > 0) {
-            throw new Error(
+            throw usageError(
                 `The Angular adapter does not accept arguments after -- (got: ${ctx.extraArgs.join(" ")}). ` +
                 "Set compiler options in the tsconfig instead.",
             );
