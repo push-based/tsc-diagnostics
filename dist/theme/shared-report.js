@@ -151,3 +151,21 @@ function mountPlot(containerId, plot) {
   wrap.append(plot);
   el.appendChild(wrap);
 }
+
+// The "Command" row of a report's run metadata: the command without the
+// executable. Plain path arguments are shortened to their last segment;
+// flags such as --cpu-prof-dir=/a/b are kept whole. Any other argument
+// longer than COMMAND_ARGUMENT_MAX characters (an adapter may pass a JSON
+// string) is cut with an ellipsis. The JSON report keeps the full command.
+const COMMAND_ARGUMENT_MAX = 60;
+
+function commandLineLabel(command) {
+  return (Array.isArray(command) ? command : []).slice(1).map((arg) => {
+    const value = String(arg);
+    if (value.startsWith("-")) return value;
+    if (/[\\/]/.test(value) && !/[\s"'`{}]/.test(value)) {
+      return value.split(/[\\/]/).filter(Boolean).pop() ?? value;
+    }
+    return value.length > COMMAND_ARGUMENT_MAX ? `${value.slice(0, COMMAND_ARGUMENT_MAX - 1)}…` : value;
+  }).join(" ");
+}

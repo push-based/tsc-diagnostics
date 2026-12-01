@@ -24,6 +24,7 @@ const render_report_1 = require("./render-report");
 const trace_analysis_1 = require("./trace-analysis");
 const tsconfig_checks_1 = require("./tsconfig-checks");
 const metric_utils_1 = require("./utils/metric-utils");
+const usage_error_1 = require("./usage-error");
 function buildDateStamp(date) {
     return date
         .toISOString()
@@ -63,10 +64,10 @@ function reportName(options) {
 /** Throws when `value` cannot be used as a report name. */
 function validateReportName(value, option) {
     if (value.trim() === "") {
-        throw new Error(`${option} must not be empty.`);
+        throw new usage_error_1.UsageError(`${option} must not be empty.`);
     }
     if (/[\\/]/.test(value)) {
-        throw new Error(`Invalid ${option} "${value}": the name must not contain "/" or "\\".`);
+        throw new usage_error_1.UsageError(`Invalid ${option} "${value}": the name must not contain "/" or "\\".`);
     }
     return value;
 }
@@ -150,11 +151,11 @@ function normalizeAdapterOptions(adapter, given = {}) {
         const option = declared.get(name);
         if (!option) {
             const known = [...declared.keys()].map((key) => `"${key}"`).join(", ");
-            throw new Error(`The "${adapter.name}" compiler adapter has no option "${name}"` +
+            throw new usage_error_1.UsageError(`The "${adapter.name}" compiler adapter has no option "${name}"` +
                 (known ? ` (it has ${known}).` : " (it declares no options)."));
         }
         if (typeof value !== option.type) {
-            throw new Error(`Option "${name}" of the "${adapter.name}" compiler adapter must be a ${option.type}.`);
+            throw new usage_error_1.UsageError(`Option "${name}" of the "${adapter.name}" compiler adapter must be a ${option.type}.`);
         }
         values[name] = value;
     }
@@ -218,7 +219,7 @@ function resolveProjectOption(project, targetRoot) {
 }
 async function runDiagnostics(runOptions) {
     if (!runOptions || typeof runOptions.targetRoot !== "string" || runOptions.targetRoot === "") {
-        throw new Error("runDiagnostics needs a targetRoot.");
+        throw new usage_error_1.UsageError("runDiagnostics needs a targetRoot.");
     }
     const quiet = runOptions.quiet ?? false;
     const log = (...parts) => {
@@ -243,26 +244,26 @@ async function runDiagnostics(runOptions) {
     const nodeOptions = [...(runOptions.nodeOptions ?? [])];
     const reportFormat = runOptions.reportFormat === undefined ? "html" : runOptions.reportFormat;
     if (mode !== "diagnostics" && mode !== "extendedDiagnostics") {
-        throw new Error(`Invalid diagnostics mode "${String(mode)}". ` +
+        throw new usage_error_1.UsageError(`Invalid diagnostics mode "${String(mode)}". ` +
             'Expected "diagnostics" or "extendedDiagnostics".');
     }
     if (runOptions.name !== undefined) {
         validateReportName(runOptions.name, "name");
     }
     if (runOptions.outputDir && runOptions.outputBase) {
-        throw new Error("--output-dir and -o/--output-base cannot be combined. " +
+        throw new usage_error_1.UsageError("--output-dir and -o/--output-base cannot be combined. " +
             "Use --output-dir for <dir>/<timestamp>/, or -o for <dir>/ts-diagnostics/<timestamp>/.");
     }
     if (analyzeTrace && !trace) {
-        throw new Error("--analyze-trace requires --trace flag.");
+        throw new usage_error_1.UsageError("--analyze-trace requires --trace flag.");
     }
     const adapter = await resolveCompiler(runOptions.compiler);
     const adapterOptions = normalizeAdapterOptions(adapter, runOptions.adapterOptions);
     if (build && !adapter.supportsBuild) {
-        throw new Error(`The "${adapter.name}" compiler adapter does not support --build.`);
+        throw new usage_error_1.UsageError(`The "${adapter.name}" compiler adapter does not support --build.`);
     }
     if (trace && !adapter.supportsTrace) {
-        throw new Error(`The "${adapter.name}" compiler adapter does not support --trace.`);
+        throw new usage_error_1.UsageError(`The "${adapter.name}" compiler adapter does not support --trace.`);
     }
     const targetName = reportName({ name: runOptions.name, targetRoot });
     const baseOutputDirectory = runOptions.outputDir !== undefined

@@ -7,6 +7,7 @@ import { runCompareCli } from "./compare-reports";
 import { runListProjectsCli } from "./list-projects";
 import { runFixTsconfigCli } from "./fix-tsconfig-cli";
 import { runSweepCli } from "./sweep";
+import { exitWithCliError } from "./usage-error";
 
 function printMainUsage(): void {
     console.log(`
@@ -56,7 +57,4 @@ async function main(): Promise<void> {
     }
 }
 
-main().catch((error) => {
-    console.error("Unhandled error:", error);
-    process.exit(1);
-});
+main().catch(exitWithCliError);

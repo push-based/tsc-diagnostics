@@ -22,6 +22,7 @@ import {
 import { auditTsconfigSettings, applyTsconfigFixes, printFixReport } from "./tsconfig-checks";
 import { loadTypeScriptApi } from "./typescript-api";
 import { findCompileErrors } from "./utils/metric-utils";
+import { UsageError } from "./usage-error";
 
 export type ReportFormat = "html";
 
@@ -148,11 +149,11 @@ export function reportName(options: { name?: string; targetRoot: string }): stri
 /** Throws when `value` cannot be used as a report name. */
 export function validateReportName(value: string, option: string): string {
     if (value.trim() === "") {
-        throw new Error(`${option} must not be empty.`);
+        throw new UsageError(`${option} must not be empty.`);
     }
 
     if (/[\\/]/.test(value)) {
-        throw new Error(
+        throw new UsageError(
             `Invalid ${option} "${value}": the name must not contain "/" or "\\".`,
         );
     }
@@ -277,14 +278,14 @@ export function normalizeAdapterOptions(
 
         if (!option) {
             const known = [...declared.keys()].map((key) => `"${key}"`).join(", ");
-            throw new Error(
+            throw new UsageError(
                 `The "${adapter.name}" compiler adapter has no option "${name}"` +
                 (known ? ` (it has ${known}).` : " (it declares no options)."),
             );
         }
 
         if (typeof value !== option.type) {
-            throw new Error(
+            throw new UsageError(
                 `Option "${name}" of the "${adapter.name}" compiler adapter must be a ${option.type}.`,
             );
         }
@@ -373,7 +374,7 @@ export async function runDiagnostics(
     runOptions: RunDiagnosticsOptions,
 ): Promise<RunDiagnosticsResult> {
     if (!runOptions || typeof runOptions.targetRoot !== "string" || runOptions.targetRoot === "") {
-        throw new Error("runDiagnostics needs a targetRoot.");
+        throw new UsageError("runDiagnostics needs a targetRoot.");
     }
 
     const quiet = runOptions.quiet ?? false;
@@ -401,7 +402,7 @@ export async function runDiagnostics(
     const reportFormat = runOptions.reportFormat === undefined ? "html" : runOptions.reportFormat;
 
     if (mode !== "diagnostics" && mode !== "extendedDiagnostics") {
-        throw new Error(
+        throw new UsageError(
             `Invalid diagnostics mode "${String(mode)}". ` +
             'Expected "diagnostics" or "extendedDiagnostics".',
         );
@@ -412,14 +413,14 @@ export async function runDiagnostics(
     }
 
     if (runOptions.outputDir && runOptions.outputBase) {
-        throw new Error(
+        throw new UsageError(
             "--output-dir and -o/--output-base cannot be combined. " +
             "Use --output-dir for <dir>/<timestamp>/, or -o for <dir>/ts-diagnostics/<timestamp>/.",
         );
     }
 
     if (analyzeTrace && !trace) {
-        throw new Error(
+        throw new UsageError(
             "--analyze-trace requires --trace flag.",
         );
     }
@@ -428,13 +429,13 @@ export async function runDiagnostics(
     const adapterOptions = normalizeAdapterOptions(adapter, runOptions.adapterOptions);
 
     if (build && !adapter.supportsBuild) {
-        throw new Error(
+        throw new UsageError(
             `The "${adapter.name}" compiler adapter does not support --build.`,
         );
     }
 
     if (trace && !adapter.supportsTrace) {
-        throw new Error(
+        throw new UsageError(
             `The "${adapter.name}" compiler adapter does not support --trace.`,
         );
     }

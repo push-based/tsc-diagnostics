@@ -3,6 +3,7 @@ import { dirname, isAbsolute, resolve } from "node:path";
 import process from "node:process";
 import type { CompilerAdapter, CompilerContext } from "../adapter.types";
 import type { DiagnosticMode } from "../diagnostic.types";
+import { UsageError } from "../usage-error";
 
 /** The options `buildCompilerArguments` reads. */
 export interface CompilerArgumentOptions {
@@ -100,7 +101,7 @@ export function findTypeScriptCli(
     );
 
     if (!cliPath) {
-        throw new Error(
+        throw new UsageError(
             [
                 "Could not find the TypeScript compiler.",
                 "",

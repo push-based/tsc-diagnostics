@@ -518,6 +518,7 @@ Reports written before compiler adapters have `"schemaVersion": 1` and no `compi
 - The CLI writes the report files for every run where tsc finished.
 - If tsc exits with a non-zero code, the CLI exits with the same code after writing the reports.
 - With several projects, the CLI exits with code 1 if any project fails, including a project where tsc exited with a non-zero code.
+- Usage and configuration errors (an unknown flag, options that cannot be combined, a compiler adapter that cannot be found) are printed as one message, and the CLI exits with code 1. Any other error is printed as `Unhandled error:` with a stack trace.
 
 ## Usage
 
@@ -771,6 +772,7 @@ interface CompilerRunOutput {
 - **`baseArgs`** are the arguments `tsc` would get: `--project <path>` or `--build [<path>]`, `--diagnostics` or `--extendedDiagnostics`, `--pretty <bool>`, `--generateTrace <dir>` with `--trace`, then the extra arguments. The `-p` value in them is the path as the user gave it (or the absolute path, when it was found from the current directory and not in the target root); `ctx.project` is the absolute path.
 - **Adapter options.** Each declared option becomes a flag of `diagnostics`; a flag that neither core nor the active adapter declares is still an error. Values are in `ctx.adapterOptions` under the declared `name` (`"no-emit"`, not `noEmit`). Boolean options are always present (`false` unless given); string options only when given. An option may not reuse a name `diagnostics` already has (`mode`, `project`, `trace`, `compiler`, …).
 - **A failing compile is not an error.** Return a non-zero `exitCode`; the reports are written and the CLI exits with that code. Throw only when the compile could not run at all.
+- **Errors meant for the user.** Throw a `UsageError` (exported by this package, or any `Error` whose `name` is `"UsageError"`) for a problem the user has to fix, such as a missing dependency or a bad option value. The CLI prints its message alone. Any other error is printed with its stack trace, as a bug.
 
 ### Statistics contract
 
@@ -887,7 +889,7 @@ if (result.exitCode !== 0) {
 
 The options match the command's flags: `targetRoot` (required), `mode`, `project`, `name`, `note`, `typescriptPath`, `trace`, `analyzeTrace` (default: the value of `trace`), `allowNpx` (`--allow-npx`), `outputBase`, `outputDir`, `nodeOptions`, `build`, `pretty`, `fix`, `reportFormat` (`"html"` by default, `null` for JSON only), `extraArgs`, `compiler` (a name, a path, or a `CompilerAdapter` object) and `adapterOptions`. With `quiet: true` nothing is printed and the compiler's output is not copied to the console; only a failing adapter `teardown` is still reported on stderr. Unlike the CLI, `runDiagnostics` does not read `TSD_OUTPUT`.
 
-It resolves with `{ result, files: { outputDir, json, html?, traceAnalysis? } }` when the compiler ran, also when the compile failed: check `result.exitCode`. It rejects when the run cannot happen, for example with invalid options or a compiler that cannot be found.
+It resolves with `{ result, files: { outputDir, json, html?, traceAnalysis? } }` when the compiler ran, also when the compile failed: check `result.exitCode`. It rejects when the run cannot happen, for example with invalid options or a compiler that cannot be found; those errors are `UsageError`s.
 
 ### `runSweep(options)`
 

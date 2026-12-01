@@ -9,6 +9,7 @@ exports.buildCompilerArguments = buildCompilerArguments;
 const node_fs_1 = require("node:fs");
 const node_path_1 = require("node:path");
 const node_process_1 = __importDefault(require("node:process"));
+const usage_error_1 = require("../usage-error");
 /**
  * Finds the `tsc` entry point: `--typescript`, then the target root's
  * `node_modules`, then the working directory's, then whatever
@@ -40,7 +41,7 @@ function findTypeScriptCli(options) {
     // bin/tsc, not be executed as a directory (which runs the library entry).
     const cliPath = candidates.find((candidate) => (0, node_fs_1.existsSync)(candidate) && (0, node_fs_1.statSync)(candidate).isFile());
     if (!cliPath) {
-        throw new Error([
+        throw new usage_error_1.UsageError([
             "Could not find the TypeScript compiler.",
             "",
             "Install TypeScript in the target workspace:",

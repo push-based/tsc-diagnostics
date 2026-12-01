@@ -31,6 +31,7 @@ export type {
 } from "./sweep-summary";
 export { runCompare, CompareInputError } from "./compare-reports";
 export type { RunCompareOptions, RunCompareResult } from "./compare-reports";
+export { UsageError } from "./usage-error";
 export type {
     AdapterOptionSpec,
     CompilerAdapter,

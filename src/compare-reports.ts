@@ -6,6 +6,7 @@ import process from "node:process";
 import { DiagnosticsResult, isSupportedSchemaVersion, SUPPORTED_SCHEMA_VERSIONS } from "./diagnostic.types";
 import { injectScriptData } from "./serialize-for-script";
 import { spliceMarkerBlock } from "./theme-splice";
+import { exitWithCliError, UsageError } from "./usage-error";
 
 interface CliOptions {
     inputPaths: string[];
@@ -52,16 +53,16 @@ function parseArgs(argv: string[]): CliOptions {
         const arg = argv[i];
         if (arg === "-o" || arg === "--output") {
             if (!argv[i + 1] || argv[i + 1].startsWith("-")) {
-                throw new Error("Missing value for --output option");
+                throw new UsageError("Missing value for --output option");
             }
             outputDir = argv[++i];
         } else if (arg === "-n" || arg === "--name") {
             if (!argv[i + 1] || argv[i + 1].startsWith("-")) {
-                throw new Error("Missing value for --name option");
+                throw new UsageError("Missing value for --name option");
             }
             targetName = argv[++i];
         } else if (arg.startsWith("-")) {
-            throw new Error(`Unknown option: ${arg}`);
+            throw new UsageError(`Unknown option: ${arg}`);
         } else {
             inputPaths.push(arg);
         }
@@ -329,6 +330,8 @@ export async function runCompare(options: RunCompareOptions): Promise<RunCompare
 }
 
 function printSummaryTable(reports: DiagnosticsResult[]): void {
+    // The note column only when a run has a note.
+    const hasNotes = reports.some((r) => r.note);
     const tableData = reports.map((r) => {
         const m = r.metrics;
         const getSeconds = (k: string): string => {
@@ -350,6 +353,7 @@ function printSummaryTable(reports: DiagnosticsResult[]): void {
         };
         return {
             "Target": r.targetName,
+            ...(hasNotes ? { "Note": r.note ?? "" } : {}),
             "Generated": new Date(r.generatedAt ?? "").toLocaleString(),
             "Total (s)": getSeconds("totalTime"),
             "Check (s)": getSeconds("checkTime"),
@@ -386,8 +390,5 @@ export async function runCompareCli(args: string[]): Promise<void> {
 
 // Allow running this file directly (the `ts-diagnostics-compare` bin).
 if (require.main === module) {
-    runCompareCli(process.argv.slice(2)).catch((error) => {
-        console.error("Unhandled error:", error);
-        process.exit(1);
-    });
+    runCompareCli(process.argv.slice(2)).catch(exitWithCliError);
 }

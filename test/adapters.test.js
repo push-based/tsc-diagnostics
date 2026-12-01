@@ -4,6 +4,7 @@ const { after, describe, test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
 
 const {
@@ -272,6 +273,8 @@ describe("Mode B adapter (CommonJS, absolute path)", () => {
         assert.match(page("#metadata").innerHTML, />Compiler<\/dt>[\s\S]*?fixture-mode-b/);
         assert.match(page("#adapterWarnings").innerHTML, /fixture warning: canned output from fixture-compiler/);
         assert.equal(page("#adapterWarnings").classList.contains("hidden"), false);
+        // "All metrics" names the compiler that produced them, not tsc.
+        assert.equal(page("#metricsSource").textContent, `fixture-mode-b --${report.mode}`);
     });
 
     test("a run without warnings hides the warnings notice", () => {
@@ -280,6 +283,7 @@ describe("Mode B adapter (CommonJS, absolute path)", () => {
         const page = renderReportPage(onlyReport(outputDir, "html"));
         assert.equal(page("#adapterWarnings").classList.contains("hidden"), true);
         assert.match(page("#metadata").innerHTML, />Compiler<\/dt>[\s\S]*?>tsc</);
+        assert.equal(page("#metricsSource").textContent, `tsc --${readJson(onlyReport(outputDir)).mode}`);
     });
 
     test("ctx.spawnNode runs a script with --node-options and its output is parsed", () => {
@@ -392,6 +396,55 @@ describe("adapter capabilities and flags", () => {
         assert.ok(result.output.includes(`path ${path.join(realRoot, "does-not-exist")}: not found`), result.output);
     });
 
+    test("expected errors print one message without a stack trace", () => {
+        const stackLine = /^\s+at /m;
+        const cases = [
+            [["--compiler", "does-not-exist"], /^Could not find the compiler adapter "does-not-exist"/],
+            [["--no-such-flag"], /Unknown option: --no-such-flag/],
+            [["--name", "a/b"], /Invalid --name "a\/b"/],
+            [["--output-dir", "x", "-o", "y"], /--output-dir and -o\/--output-base cannot be combined/],
+        ];
+        for (const [args, message] of cases) {
+            const result = ws.diagnostics("packages/app", ...args);
+            assert.equal(result.status, 1, args.join(" "));
+            assert.match(result.stderr, message);
+            assert.doesNotMatch(result.output, /Unhandled error/, args.join(" "));
+            assert.doesNotMatch(result.output, stackLine, args.join(" "));
+        }
+    });
+
+    test("an adapter can throw a UsageError; any other error keeps its stack trace", () => {
+        const adapter = (name, error) => [
+            "module.exports = {",
+            `    name: ${JSON.stringify(name)},`,
+            "    supportsBuild: false,",
+            "    supportsTrace: false,",
+            `    run: async () => { ${error} },`,
+            "};",
+        ].join("\n");
+        // Created by name, as an adapter would without importing this package.
+        ws.write("adapters/usage.cjs", adapter("usage", 'const e = new Error("set FOO first"); e.name = "UsageError"; throw e;'));
+        ws.write("adapters/bug.cjs", adapter("bug", 'throw new Error("adapter bug");'));
+
+        const usage = ws.diagnostics("packages/app", "--compiler", path.join(ws.root, "adapters", "usage.cjs"));
+        assert.equal(usage.status, 1);
+        assert.match(usage.stderr, /^set FOO first$/m);
+        assert.doesNotMatch(usage.output, /Unhandled error|^\s+at /m);
+
+        const bug = ws.diagnostics("packages/app", "--compiler", path.join(ws.root, "adapters", "bug.cjs"));
+        assert.equal(bug.status, 1);
+        assert.match(bug.stderr, /Unhandled error: Error: adapter bug/);
+        assert.match(bug.stderr, /^\s+at /m);
+    });
+
+    test("UsageError is exported", () => {
+        const { UsageError } = require(dist);
+        const error = new UsageError("message");
+        assert.ok(error instanceof Error);
+        assert.equal(error.name, "UsageError");
+        assert.equal(error.message, "message");
+    });
+
     test("an adapter package named @push-based/tsc-diagnostics-<name> is found from the working directory", () => {
         // CommonJS with `exports.adapter`: import() exposes it as default.adapter.
         ws.write("node_modules/@push-based/tsc-diagnostics-canned/package.json", JSON.stringify({
@@ -479,6 +532,28 @@ describe("report schema versions 1 and 2", () => {
     test("the aggregate HTML shows the compiler of a version 1 report as tsc", () => {
         const { html } = ws.aggregate("mixed");
         assert.ok(html.includes('["Compiler", report.compiler ?? "tsc"]'));
+    });
+
+    test("the aggregate HTML names the compiler and mode of each report", () => {
+        const { html } = ws.aggregate("mixed");
+        const start = html.indexOf("function metricsSourceCommand(");
+        const end = html.indexOf("function reportLabel(");
+        assert.ok(start > 0 && end > start, "helpers found in the HTML report");
+        const context = {
+            reports: [
+                { mode: "diagnostics" },
+                { mode: "extendedDiagnostics", compiler: "tsc" },
+                { mode: "extendedDiagnostics", compiler: "my-compiler" },
+                { mode: "diagnostics" },
+            ],
+        };
+        vm.runInNewContext(`${html.slice(start, end)}\nresult = [metricsSourceCommand(reports[2]), runCommandsLabel(reports)];`, context);
+        assert.deepEqual([...context.result], [
+            "my-compiler --extendedDiagnostics",
+            "tsc --diagnostics, tsc --extendedDiagnostics, my-compiler --extendedDiagnostics",
+        ]);
+        assert.ok(html.includes('document.getElementById("detailMetricsSource").textContent = metricsSourceCommand(report);'));
+        assert.ok(html.includes('document.getElementById("runCommands").textContent = runCommandsLabel(currentDetailReports);'));
     });
 
     test("compare reads both", () => {
