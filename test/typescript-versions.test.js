@@ -175,6 +175,8 @@ describe("commands with TypeScript 7 installed", () => {
         const result = runWithTypeScript("7", ["diagnostics", project, "--fix", "--typescript", typescriptPath], root);
         assert.notEqual(result.status, 0, result.output);
         assert.match(result.stderr, new RegExp(NO_API_MESSAGE.replace(/[.()]/g, "\\$&")));
+        // A usage error: one line, no "Unhandled error:" and no stack trace.
+        assert.doesNotMatch(result.stderr, /Unhandled error|^\s+at /m);
         assert.equal(fs.readFileSync(path.join(project, "tsconfig.json"), "utf8"), before);
     });
 
