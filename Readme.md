@@ -24,7 +24,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 ## Installation
 
-Add it as a dev dependency of the project you want to analyze:
+Add it as a dev dependency of the project you want to analyze. TypeScript is a peer dependency: the tool uses the TypeScript 5 or 6 installed in your workspace and brings no copy of its own.
 
 ```bash
 npm install --save-dev @push-based/tsc-diagnostics
@@ -43,6 +43,27 @@ npx tsc-diagnostics diagnostics ./path/to/project --mode extendedDiagnostics
 Or run it once without installing: `npx @push-based/tsc-diagnostics diagnostics ./path/to/project`.
 
 The tool uses the TypeScript version installed in the analyzed project. The command also works under its previous name, `ts-diagnostics`.
+
+### TypeScript versions
+
+| TypeScript | `diagnostics` | `fix-tsconfig`, `list`, `diagnostics --fix` |
+| --- | --- | --- |
+| 5.x, 6.x | yes | yes |
+| 7.x | yes | no |
+
+TypeScript 7, the native compiler, has no JavaScript API. `diagnostics` only runs `tsc`, so it works with TypeScript 7. `fix-tsconfig`, `list` and `diagnostics --fix` parse tsconfig files with TypeScript's API; with TypeScript 7 they stop with "This command needs the TypeScript 5 or 6 JavaScript API".
+
+The peer dependency range is `>=5.0.0 <7`. If your workspace has no TypeScript yet, npm and pnpm install the newest 6.x for you. Yarn does not, so add it yourself:
+
+```bash
+yarn add --dev typescript@6
+```
+
+In a workspace on TypeScript 7, pnpm warns about the unmet peer dependency and installs anyway, and npm refuses to install. To use `diagnostics` there with npm, skip the peer check:
+
+```bash
+npm install --save-dev --legacy-peer-deps @push-based/tsc-diagnostics
+```
 
 ### Installing from GitHub
 

@@ -52,12 +52,15 @@
     "compare": "node dist/cli.js compare"
   },
   "dependencies": {
-    "tinyglobby": "^0.2.17",
-    "typescript": "^5.0.0"
+    "tinyglobby": "^0.2.17"
+  },
+  "peerDependencies": {
+    "typescript": ">=5.0.0 <7"
   },
   "devDependencies": {
     "@nx/js": "23.3.1",
     "@types/node": "^20.19.0",
-    "nx": "23.3.1"
+    "nx": "23.3.1",
+    "typescript": "~5.9.3"
   }
 }

@@ -1,7 +1,4 @@
 "use strict";
-var __importDefault = (this && this.__importDefault) || function (mod) {
-    return (mod && mod.__esModule) ? mod : { "default": mod };
-};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.discoverSolutionConfigs = discoverSolutionConfigs;
 exports.discoverBuildConfigs = discoverBuildConfigs;
@@ -16,8 +13,8 @@ exports.countAvailableFixes = countAvailableFixes;
 const node_fs_1 = require("node:fs");
 const node_path_1 = require("node:path");
 const tinyglobby_1 = require("tinyglobby");
-const typescript_1 = __importDefault(require("typescript"));
 const jsonc_edit_1 = require("./jsonc-edit");
+const typescript_api_1 = require("./typescript-api");
 const SOLUTION_CONFIG_NAME = 'tsconfig.json';
 const BUILD_CONFIG_NAMES = new Set([
     'tsconfig.lib.json',
@@ -97,10 +94,11 @@ function isRecord(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 function describeDiagnostic(workspaceRoot, diagnostic) {
-    const message = typescript_1.default.flattenDiagnosticMessageText(diagnostic.messageText, ' ');
+    const ts = (0, typescript_api_1.loadTypeScriptApi)();
+    const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ');
     if (!diagnostic.file || diagnostic.start === undefined)
         return message;
-    const { line, character } = typescript_1.default.getLineAndCharacterOfPosition(diagnostic.file, diagnostic.start);
+    const { line, character } = ts.getLineAndCharacterOfPosition(diagnostic.file, diagnostic.start);
     const file = toWorkspacePath(workspaceRoot, diagnostic.file.fileName);
     return `${message} (${file}:${line + 1}:${character + 1})`;
 }
@@ -134,13 +132,14 @@ function orderExtendsChain(file, ancestorsOf) {
  * (relative paths with or without `.json`, packages, arrays).
  */
 function createTsConfigLoader(workspaceRoot) {
+    const ts = (0, typescript_api_1.loadTypeScriptApi)();
     const root = (0, node_path_1.resolve)(workspaceRoot);
     // Shared, so a base config extended by many projects is parsed once.
     const extendedConfigCache = new Map();
     const host = {
-        useCaseSensitiveFileNames: typescript_1.default.sys.useCaseSensitiveFileNames,
-        fileExists: (path) => typescript_1.default.sys.fileExists(path),
-        readFile: (path) => typescript_1.default.sys.readFile(path),
+        useCaseSensitiveFileNames: ts.sys.useCaseSensitiveFileNames,
+        fileExists: (path) => ts.sys.fileExists(path),
+        readFile: (path) => ts.sys.readFile(path),
         // The audit needs compiler options and include/exclude, not the list of
         // matched source files, so skip walking the file system for them.
         readDirectory: () => [],
@@ -162,7 +161,7 @@ function createTsConfigLoader(workspaceRoot) {
             options: {},
             problem,
         });
-        const text = typescript_1.default.sys.readFile(absolutePath);
+        const text = ts.sys.readFile(absolutePath);
         if (text === undefined) {
             return unaudited({
                 id: 'invalid-tsconfig',
@@ -171,7 +170,7 @@ function createTsConfigLoader(workspaceRoot) {
             });
         }
         const fileName = toTypeScriptPath(absolutePath);
-        const { error: syntaxError } = typescript_1.default.parseConfigFileTextToJson(fileName, text);
+        const { error: syntaxError } = ts.parseConfigFileTextToJson(fileName, text);
         if (syntaxError) {
             return unaudited({
                 id: 'invalid-tsconfig',
@@ -180,8 +179,8 @@ function createTsConfigLoader(workspaceRoot) {
                 recommendation: 'Fix the syntax error; tsc cannot use this config either.',
             });
         }
-        const sourceFile = typescript_1.default.parseJsonText(fileName, text);
-        const parsed = typescript_1.default.parseJsonSourceFileConfigFileContent(sourceFile, host, toTypeScriptPath((0, node_path_1.dirname)(absolutePath)), undefined, fileName, undefined, undefined, extendedConfigCache);
+        const sourceFile = ts.parseJsonText(fileName, text);
+        const parsed = ts.parseJsonSourceFileConfigFileContent(sourceFile, host, toTypeScriptPath((0, node_path_1.dirname)(absolutePath)), undefined, fileName, undefined, undefined, extendedConfigCache);
         const extendsError = parsed.errors.find((diagnostic) => UNRESOLVED_EXTENDS_CODES.has(diagnostic.code) ||
             // Syntax errors (TS1xxx) inside a config this one extends.
             (diagnostic.file !== undefined &&
@@ -525,6 +524,7 @@ function defaultExclude(config) {
         .map((path) => toConfigRelative(configDir, path));
 }
 function planFixesForConfig(workspaceRoot, report, loadTsConfig) {
+    const ts = (0, typescript_api_1.loadTypeScriptApi)();
     const unaudited = report.findings.find((finding) => UNAUDITED_FINDING_IDS.has(finding.id));
     if (unaudited) {
         return { changes: [], skipped: [`Not checked: ${unaudited.message}`] };
@@ -542,7 +542,7 @@ function planFixesForConfig(workspaceRoot, report, loadTsConfig) {
     const original = (0, node_fs_1.readFileSync)(config.absolutePath, 'utf-8');
     // The config's own JSON, without anything inherited through extends.
     const fileName = toTypeScriptPath(config.absolutePath);
-    const own = (typescript_1.default.parseConfigFileTextToJson(fileName, original).config ??
+    const own = (ts.parseConfigFileTextToJson(fileName, original).config ??
         {});
     const ownOptions = isRecord(own.compilerOptions) ? own.compilerOptions : {};
     let text = original;
@@ -596,12 +596,12 @@ function planFixesForConfig(workspaceRoot, report, loadTsConfig) {
     if (text === original) {
         return { changes, skipped };
     }
-    const { error } = typescript_1.default.parseConfigFileTextToJson(fileName, text);
+    const { error } = ts.parseConfigFileTextToJson(fileName, text);
     if (error) {
         return {
             changes: [],
             skipped: [
-                `Not fixed: the edit would leave invalid JSON (${typescript_1.default.flattenDiagnosticMessageText(error.messageText, ' ')})`,
+                `Not fixed: the edit would leave invalid JSON (${ts.flattenDiagnosticMessageText(error.messageText, ' ')})`,
             ],
         };
     }

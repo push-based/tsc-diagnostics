@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve, dirname, sep } from "node:path";
 import process from "node:process";
-import ts from "typescript";
+import { loadTypeScriptApiOrExit } from "./typescript-api";
 
 function printUsage(): void {
     console.log(`
@@ -39,6 +39,7 @@ export async function runListProjectsCli(args: string[]): Promise<void> {
         }
     }
 
+    const ts = loadTypeScriptApiOrExit();
     const resolvedTsconfig = resolve(process.cwd(), tsconfigPath);
 
     let raw: string;
