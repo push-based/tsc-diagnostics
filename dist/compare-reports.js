@@ -4,6 +4,8 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.CompareInputError = void 0;
+exports.runCompare = runCompare;
 exports.runCompareCli = runCompareCli;
 const promises_1 = require("node:fs/promises");
 const node_path_1 = require("node:path");
@@ -122,19 +124,38 @@ async function loadReport(file) {
     }
     return null;
 }
-async function runCompareCli(args) {
-    let options;
-    try {
-        options = parseArgs(args);
+/**
+ * Thrown by `runCompare` when there is nothing to compare. `exitCode` is
+ * what the `compare` command exits with: 0 when no reports were found at
+ * all, 1 when reports exist but none matches `targetName`.
+ */
+class CompareInputError extends Error {
+    constructor(message, exitCode) {
+        super(message);
+        this.exitCode = exitCode;
+        this.name = "CompareInputError";
     }
-    catch (error) {
-        console.error(error.message);
-        printUsage();
-        node_process_1.default.exit(1);
-    }
+}
+exports.CompareInputError = CompareInputError;
+/**
+ * Collects the diagnostics reports below `inputPaths` and writes a JSON and
+ * an HTML comparison report into `outputDir`. Never calls `process.exit`.
+ */
+async function runCompare(options) {
+    const log = (...parts) => {
+        if (!options.quiet)
+            console.log(...parts);
+    };
+    const warn = (...parts) => {
+        if (!options.quiet)
+            console.warn(...parts);
+    };
+    const inputPaths = (options.inputPaths.length > 0 ? options.inputPaths : [node_process_1.default.cwd()])
+        .map((p) => (0, node_path_1.resolve)(p));
+    const outputDir = (0, node_path_1.resolve)(options.outputDir ?? inputPaths[0]);
     // Collect all candidate JSON files from input paths
     const reportFiles = [];
-    for (const inputPath of options.inputPaths) {
+    for (const inputPath of inputPaths) {
         try {
             const s = await (0, promises_1.stat)(inputPath);
             if (s.isFile()) {
@@ -150,8 +171,7 @@ async function runCompareCli(args) {
     }
     const uniqueFiles = Array.from(new Set(reportFiles));
     if (uniqueFiles.length === 0) {
-        console.log("No diagnostics JSON files found in the specified paths.");
-        node_process_1.default.exit(0);
+        throw new CompareInputError("No diagnostics JSON files found in the specified paths.", 0);
     }
     // Load and validate reports
     const allReports = [];
@@ -162,24 +182,22 @@ async function runCompareCli(args) {
         }
     }
     if (allReports.length === 0) {
-        console.log("No valid TypeScript diagnostics reports found.");
-        node_process_1.default.exit(0);
+        throw new CompareInputError("No valid TypeScript diagnostics reports found.", 0);
     }
     // Filter by targetName if specified
     const filtered = options.targetName
         ? allReports.filter((r) => r.targetName === options.targetName)
         : allReports;
     if (filtered.length === 0) {
-        console.log(`No reports found matching targetName "${options.targetName}".`);
-        console.log(`Available project names: ${[...new Set(allReports.map((r) => r.targetName))].join(", ")}`);
-        node_process_1.default.exit(1);
+        throw new CompareInputError(`No reports found matching targetName "${options.targetName}".\n` +
+            `Available project names: ${[...new Set(allReports.map((r) => r.targetName))].join(", ")}`, 1);
     }
     // Warn if multiple projects found (when no filter)
     if (!options.targetName) {
         const projects = [...new Set(filtered.map((r) => r.targetName))];
         if (projects.length > 1) {
-            console.warn(`Warning: Reports from multiple projects found: ${projects.join(", ")}`);
-            console.warn(`The comparison report will include all of them. Use --name to filter to a single project.`);
+            warn(`Warning: Reports from multiple projects found: ${projects.join(", ")}`);
+            warn(`The comparison report will include all of them. Use --name to filter to a single project.`);
         }
     }
     // Sort reports chronologically
@@ -189,16 +207,16 @@ async function runCompareCli(args) {
         return dateA - dateB;
     });
     const targetName = options.targetName ?? filtered[0].targetName ?? "project";
-    console.log(`Collected ${filtered.length} report(s) for "${targetName}".`);
+    log(`Collected ${filtered.length} report(s) for "${targetName}".`);
     // Build a datetime stamp for the output filename
     const now = new Date();
     const dateStamp = now
         .toISOString()
         .replace(/:/g, "-")
         .replace(/\..+$/, "");
-    await (0, promises_1.mkdir)(options.outputDir, { recursive: true });
+    await (0, promises_1.mkdir)(outputDir, { recursive: true });
     // Write the aggregated JSON
-    const jsonOutputPath = (0, node_path_1.resolve)(options.outputDir, `${targetName}-compare-${dateStamp}.json`);
+    const jsonOutputPath = (0, node_path_1.resolve)(outputDir, `${targetName}-compare-${dateStamp}.json`);
     const jsonPayload = {
         schemaVersion: 1,
         type: "typescript-performance-history",
@@ -207,18 +225,23 @@ async function runCompareCli(args) {
         reports: filtered,
     };
     await (0, promises_1.writeFile)(jsonOutputPath, JSON.stringify(jsonPayload, null, 2) + "\n", "utf8");
-    console.log(`\nAggregated JSON written to:\n  ${jsonOutputPath}`);
+    log(`\nAggregated JSON written to:\n  ${jsonOutputPath}`);
     // Write the HTML comparison report
-    const htmlOutputPath = (0, node_path_1.resolve)(options.outputDir, `${targetName}-compare-${dateStamp}.html`);
+    const htmlOutputPath = (0, node_path_1.resolve)(outputDir, `${targetName}-compare-${dateStamp}.html`);
     const templatePath = (0, node_path_1.resolve)(__dirname, "theme", "layouts", "comparison-layout.html");
     const template = await (0, promises_1.readFile)(templatePath, "utf8");
     const sharedStyles = await (0, promises_1.readFile)((0, node_path_1.resolve)(__dirname, "theme", "design-tokens.css"), "utf8");
     const sharedScript = await (0, promises_1.readFile)((0, node_path_1.resolve)(__dirname, "theme", "shared-report.js"), "utf8");
     const html = (0, serialize_for_script_1.injectScriptData)((0, theme_splice_1.spliceMarkerBlock)((0, theme_splice_1.spliceMarkerBlock)(template, "SHARED_STYLES", sharedStyles), "SHARED_SCRIPT", sharedScript), "COMPARE_REPORTS", filtered);
     await (0, promises_1.writeFile)(htmlOutputPath, html, "utf8");
-    console.log(`HTML comparison report written to:\n  ${htmlOutputPath}`);
-    // Print a summary table
-    const tableData = filtered.map((r) => {
+    log(`HTML comparison report written to:\n  ${htmlOutputPath}`);
+    if (!options.quiet) {
+        printSummaryTable(filtered);
+    }
+    return { json: jsonOutputPath, html: htmlOutputPath, reports: filtered.length };
+}
+function printSummaryTable(reports) {
+    const tableData = reports.map((r) => {
         const m = r.metrics;
         const getSeconds = (k) => {
             const mv = m[k];
@@ -256,6 +279,27 @@ async function runCompareCli(args) {
     });
     console.log("\nComparison summary:");
     console.table(tableData);
+}
+async function runCompareCli(args) {
+    let options;
+    try {
+        options = parseArgs(args);
+    }
+    catch (error) {
+        console.error(error.message);
+        printUsage();
+        node_process_1.default.exit(1);
+    }
+    try {
+        await runCompare(options);
+    }
+    catch (error) {
+        if (error instanceof CompareInputError) {
+            console.log(error.message);
+            node_process_1.default.exit(error.exitCode);
+        }
+        throw error;
+    }
 }
 // Allow running this file directly (the `ts-diagnostics-compare` bin).
 if (require.main === module) {

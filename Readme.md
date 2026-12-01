@@ -94,6 +94,7 @@ Commands:
   diagnostics      Run TypeScript compiler diagnostics on one or more projects (supports glob patterns)
   aggregate        Collect and aggregate diagnostics JSON reports into one JSON file
   compare          Compare multiple diagnostic runs for a project over time (HTML report)
+  sweep            Compile once per compiler-option variant and compare each against a baseline
   fix-tsconfig     Audit and apply tsconfig performance fixes
   list             List all project paths from root tsconfig.json references
 ```
@@ -310,6 +311,106 @@ The HTML report starts with the reports the CLI embedded in it. In the browser y
 
 ---
 
+### `sweep`
+
+Measure what single compiler options cost or save on one project. `sweep` compiles the project once as it is (the baseline), then once per variant, where each variant overrides one or a few `compilerOptions`. Every compile is a normal diagnostics run with its own report; the variant's name is the run's `--note`. At the end it compares all runs.
+
+```bash
+npx tsc-diagnostics sweep <target-root> [-p <tsconfig>] [options] [-- <extra compiler args>]
+```
+
+How a run works:
+
+- Each run, including the baseline, gets a temporary `tsconfig.tsd-sweep-<variant>-<pid>.json` **next to the target tsconfig**. It `extends` the target tsconfig, so `include`, `files`, `exclude` and sections such as an adapter's own options are inherited, and it sets the variant's override in `compilerOptions`. It sits in the same folder because a tsconfig's folder decides automatic `@types` lookup, the default `include`, and how its relative paths resolve. The file is removed after the run, also when the run fails or the sweep is stopped with Ctrl+C.
+- Nothing is written into the project's output folders. Every run sets `outDir` (or `outFile`), and `declarationDir` and `tsBuildInfoFile` where they apply, to a temporary folder that is removed afterwards, and turns `incremental` off unless the variant is about it or the project is `composite`. The project's own `outDir` and `declarationDir` stay excluded from the compile, as TypeScript does by default. On TypeScript 6, `rootDir` is set to the folder TypeScript would compute when the project has none, because TypeScript 6 reports error TS5011 for `outDir` without `rootDir`.
+- One unrecorded warm-up compile runs before the baseline, so the baseline does not pay for a cold file cache (`--no-warmup` turns it off).
+- The tsconfig's effective options are read with the TypeScript JavaScript API (TypeScript 5 and 6). A variant whose override the project already has, explicitly or by default, is not run (`unchanged`). Without that API (TypeScript 7), only `outDir` is redirected and `declarationDir` and `tsBuildInfoFile` are unset.
+- `--build` is rejected: `references` are not inherited through `extends`.
+- With `--compiler`, the adapter compiles each run, so a sweep works for any compiler that reads a tsconfig. An adapter that declares a boolean `no-emit` option also gets it with `--no-emit`.
+
+#### Options
+
+| Option | Description |
+|--------|-------------|
+| `-p, --project <path>` | Target tsconfig (default: `tsconfig.json`): absolute, or relative to the target root (or to the current directory, when the target root has no such file) |
+| `-n, --name <name>` | Report name of every run (default: `<target folder>-sweep`) |
+| `--compiler <name\|module>` | Compiler adapter (default: `tsc`). Options the adapter declares are accepted too |
+| `--typescript <path>` | Path to the TypeScript package or tsc entrypoint |
+| `-m, --mode <mode>` | `diagnostics` or `extendedDiagnostics` (default) |
+| `--variants <file.json>` | Replace the default variant list |
+| `--only <substr,...>` | Run only variants whose name contains one of these substrings. The baseline always runs |
+| `--output-dir <dir>` | Sweep folder (default: `<target-root>/ts-diagnostics/sweep-<timestamp>`) |
+| `--no-emit` | Type-check only: every run sets `noEmit`, and emit-only variants are skipped |
+| `--no-warmup` | No warm-up compile before the baseline |
+| `--node-options <flags>` | Node.js flags for the compiler process |
+| `-h, --help` | Show help message |
+
+#### Variants
+
+The default list covers `skipLibCheck` (on and off), `types: []`, `allowJs`, `resolveJsonModule`, the `moduleResolution` modes (`bundler`, `node16`, `nodenext`), `resolvePackageJsonExports`/`Imports`, `preserveSymlinks`, `isolatedModules`, `verbatimModuleSyntax`, `isolatedDeclarations`, `composite`, `incremental`, and the emit options `declaration`, `declarationMap`, `emitDeclarationOnly`, source maps and `removeComments`. It also lists options that a single override cannot measure (`include`, `references`, `paths`, editor-only options, ...) with the reason; they are not run. Print it with `node -e "console.log(require('@push-based/tsc-diagnostics').DEFAULT_SWEEP_VARIANTS)"`.
+
+`--variants` replaces the list with a JSON file: an array of variants, or `{ "variants": [...] }`.
+
+```json
+[
+  { "name": "skipLibCheck=true", "override": { "skipLibCheck": true }, "category": "measure",
+    "impact": "Skips type-checking all .d.ts files." },
+  { "name": "bundler", "override": { "module": "esnext", "moduleResolution": "bundler" }, "category": "measure" },
+  { "name": "incremental", "override": { "incremental": true }, "category": "measure" },
+  { "name": "paths", "category": "skip", "kind": "structural", "reason": "Needs base-config work." }
+]
+```
+
+| Field | Description |
+|-------|-------------|
+| `name` | Unique; becomes the run's note. `baseline` is reserved |
+| `override` | `compilerOptions` in tsconfig JSON form. Required for `measure` |
+| `category` | `measure` runs it; `skip` only lists it in the summary |
+| `kind` | For `skip`: `editor`, `structural` or `note` |
+| `reason`, `impact` | One line each, copied into the summary |
+| `emitOnly` | The override only changes emitted output, so it is skipped without emit. Default: true when every option in `override` is an emit option (`declaration`, `sourceMap`, `removeComments`, ...) |
+
+A variant that sets `incremental: true` runs twice with the same `.tsbuildinfo` file: `<name> (cold)` and `<name> (warm)`. The file is checked before any compile: the first invalid entry is reported by position and name.
+
+#### Statuses
+
+| Status | Meaning |
+|--------|---------|
+| `ok` | Compiled and comparable with the baseline; deltas are reported |
+| `failed` | More compile errors than the baseline, or a failure where the baseline passed |
+| `rejected` | The override broke the compile rather than changed its cost: a config error the baseline does not have (`TS5xxx`, `TS6xxx` or `TS18xxx` not attached to a source file), fewer than 50% of the baseline's files, no statistics, or (when the baseline's emit took at least 2s) emit time below 20% of the baseline's, for variants that are not about emit |
+| `skipped` | Not run: a `skip` variant, an emit-only variant without emit, or a run that could not start |
+| `unchanged` | Not run: the tsconfig already has the override's values |
+
+Deltas are only reported for `ok` runs. A baseline with compile errors is still the reference: variants with the same errors are `ok`. The sweep stops only when the baseline prints no statistics.
+
+#### Output
+
+In the sweep folder:
+
+```
+<timestamp>/<name>-ts-diagnostics.json|html   one folder per run, note = variant name
+<name>-compare-<timestamp>.json|html          compare report over all runs of this sweep
+sweep-summary.json                            per-variant metrics, status and deltas
+sweep-summary.csv                             the same rows (baseline first), RFC 4180
+```
+
+`sweep-summary.json` has `schemaVersion: 1`, `target` (`targetRoot`, `project`, `name`), `compiler`, `typescriptVersion`, `emit`, the thresholds in `rules`, the `baseline` row and the `variants` rows. A row has `name`, `status`, `reason`, `impact`, `kind`, `override`, `exitCode`, `compileErrors`, `files`, `programTime`, `checkTime`, `emitTime`, `totalTime` (seconds), `delta` (per metric `{ absolute, percent }`) and `report` (the run's JSON report, relative to the sweep folder). Missing metrics are `null` in JSON and empty in CSV, never `0`: TypeScript 7, for example, prints no `Program time`. At the end, the console shows the runs sorted by total-time delta, largest saving first.
+
+Exit code: 0 when the baseline compiled, also when variants failed or were rejected; 1 when the baseline failed or could not run.
+
+#### Examples
+
+```bash
+npx tsc-diagnostics sweep ./libs/ui -p tsconfig.lib.json
+npx tsc-diagnostics sweep ./libs/ui --only skipLibCheck,moduleResolution --no-emit
+npx tsc-diagnostics sweep ./libs/ui --variants ./sweep-variants.json --output-dir ./reports/ui-sweep
+```
+
+Timings of tiny projects are mostly noise; differences of a few hundredths of a second mean nothing. Sweep a project whose baseline takes seconds.
+
+---
+
 ### `list`
 
 Print the project paths from a root `tsconfig.json`: the entries of its `references` array, then the folders its `compilerOptions.paths` point to. You can loop over the output to run `diagnostics` on each project.
@@ -411,6 +512,8 @@ Each metric has three fields. `raw` is the string tsc printed, `value` is the pa
 Reports written before compiler adapters have `"schemaVersion": 1` and no `compiler`. `aggregate` and `compare` read both versions and treat a missing `compiler` as `tsc`. They skip files with any other `schemaVersion` with a warning.
 
 ## Exit behavior
+
+`sweep` has its own rule, see [`sweep`](#sweep).
 
 - The CLI writes the report files for every run where tsc finished.
 - If tsc exits with a non-zero code, the CLI exits with the same code after writing the reports.
@@ -730,7 +833,7 @@ npx tsc-diagnostics diagnostics ./packages/app --compiler ./tools/my-compiler-ad
 
 ## Programmatic API
 
-Besides the CLI, the package exports `runDiagnostics`, the [adapter](#adapters) types, `parseDiagnostics`, the report types, and helpers that turn a report into a list of issues worth investigating. Importing it has no side effects.
+Besides the CLI, the package exports `runDiagnostics`, `runSweep`, `runCompare`, the [adapter](#adapters) types, `parseDiagnostics`, the report types, and helpers that turn a report into a list of issues worth investigating. Importing it has no side effects.
 
 ### `runDiagnostics(options)`
 
@@ -756,6 +859,31 @@ if (result.exitCode !== 0) {
 The options match the command's flags: `targetRoot` (required), `mode`, `project`, `name`, `note`, `typescriptPath`, `trace`, `analyzeTrace` (default: the value of `trace`), `allowNpx` (`--allow-npx`), `outputBase`, `outputDir`, `nodeOptions`, `build`, `pretty`, `fix`, `reportFormat` (`"html"` by default, `null` for JSON only), `extraArgs`, `compiler` (a name, a path, or a `CompilerAdapter` object) and `adapterOptions`. With `quiet: true` nothing is printed and the compiler's output is not copied to the console; only a failing adapter `teardown` is still reported on stderr. Unlike the CLI, `runDiagnostics` does not read `TSD_OUTPUT`.
 
 It resolves with `{ result, files: { outputDir, json, html?, traceAnalysis? } }` when the compiler ran, also when the compile failed: check `result.exitCode`. It rejects when the run cannot happen, for example with invalid options or a compiler that cannot be found.
+
+### `runSweep(options)`
+
+Runs a [sweep](#sweep) and writes the same files. Like `runDiagnostics`, it never calls `process.exit`. While it runs, it listens for `SIGINT` and `SIGTERM` to remove its temporary files; when no other listener is registered, it then exits with code 130 or 143, as the process would have without a listener.
+
+```ts
+import { runSweep, DEFAULT_SWEEP_VARIANTS } from "@push-based/tsc-diagnostics";
+
+const { exitCode, summary, files } = await runSweep({
+  targetRoot: "libs/ui",
+  project: "tsconfig.lib.json",
+  variants: DEFAULT_SWEEP_VARIANTS.filter((variant) => variant.name.startsWith("skipLibCheck")),
+  quiet: true,
+});
+
+for (const row of summary.variants) {
+  console.log(row.name, row.status, row.delta?.totalTime?.absolute ?? "-");
+}
+```
+
+The options match the command's flags: `targetRoot` (required), `project`, `name`, `compiler`, `adapterOptions`, `typescriptPath`, `mode`, `variants` (`SweepVariant[]`, default `DEFAULT_SWEEP_VARIANTS`), `only`, `outputDir`, `noEmit`, `warmup` (default true), `nodeOptions`, `extraArgs`, `reportFormat` and `quiet`. It resolves with `{ exitCode, summary, files: { outputDir, summaryJson, summaryCsv, compareJson, compareHtml } }`, where `summary` is the content of `sweep-summary.json`. It rejects when the sweep cannot start or the baseline printed no statistics. `validateSweepVariants(value)` checks a variant list the way `--variants` does.
+
+### `runCompare(options)`
+
+The `compare` command as a function: `runCompare({ inputPaths, outputDir?, targetName?, quiet? })` resolves with `{ json, html, reports }`. When there is nothing to compare it rejects with a `CompareInputError`.
 
 ### Report helpers
 
