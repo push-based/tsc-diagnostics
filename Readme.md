@@ -831,6 +831,35 @@ export default {
 npx tsc-diagnostics diagnostics ./packages/app --compiler ./tools/my-compiler-adapter.mjs --strict-templates
 ```
 
+## Angular
+
+Stock `ngc` accepts `--diagnostics` and `--extendedDiagnostics` but prints nothing. The adapter package `@push-based/tsc-diagnostics-angular` compiles an Angular project through the public API of `@angular/compiler-cli` and prints the statistics `tsc` would print, so Angular projects get the same reports, `aggregate` and `compare` as plain TypeScript projects.
+
+```bash
+npm install --save-dev @push-based/tsc-diagnostics @push-based/tsc-diagnostics-angular
+npx tsc-diagnostics diagnostics ./projects/my-lib -p tsconfig.lib.json --compiler angular --mode extendedDiagnostics
+```
+
+`--compiler angular` finds the package by name (see [How `--compiler` finds an adapter](#how---compiler-finds-an-adapter)). Reports show `ngc` as the compiler.
+
+What it does:
+
+- Loads `@angular/compiler-cli` from the target root, and `typescript` from compiler-cli's own location: TypeScript keeps its performance counters in the copy that compiles, so that is the copy that has to be read.
+- Compiles the way `ngc -p <tsconfig>` does (`readConfiguration`, `performCompilation`), in a separate Node.js process, so `--node-options` applies and memory is measured for the compile alone.
+- Prints the statistics with the labels, order and arithmetic of the `tsc` version in use: `Files`, `Lines` (`Lines of Library`, `Lines of Definitions`, … with `--extendedDiagnostics`), `Identifiers`, `Symbols`, `Types`, `Instantiations`, `Memory used`, and `Parse`, `Bind`, `Check`, `Emit` and `Total` time. With `--extendedDiagnostics` it also prints every other TypeScript measure (`Program time`, `ResolveModule time`, …) and, after `Total time`, Angular's own phases as `Angular <phase> time` lines (`Angular Analysis time`, `Angular TcbGeneration time`, …), when the installed compiler-cli exposes them.
+- Prints errors as `ngc` does, including template type-check errors. A compile error makes the run fail; the statistics are still recorded.
+- `--trace` writes `trace.json` and `types.json`, as `tsc --generateTrace` does.
+
+Output: by default the project is emitted, so the timings include Angular's code generation, but into a temporary folder (`tsd-ngc-*` in the system temp folder) that is deleted after the run. The project's `outDir`, `declarationDir` and `tsBuildInfoFile` are never written. `--no-emit` compiles without emitting; `Emit time` is then `0.00s`.
+
+Limits:
+
+- `--build` is not supported.
+- Arguments after `--` are rejected. Set compiler options in the tsconfig instead.
+- The `diagnostics` and `extendedDiagnostics` options of the tsconfig are ignored; `--mode` decides what is printed.
+
+Requirements: `@angular/compiler-cli` 19 or newer and a TypeScript version it supports, both installed in the project. The Node.js version has to satisfy the installed Angular version: Angular 22 needs Node.js `^22.22.3 || ^24.15.0`, Angular 21 runs on Node.js 20.19 and newer. The adapter package is published to npm only; it cannot be installed from GitHub.
+
 ## Programmatic API
 
 Besides the CLI, the package exports `runDiagnostics`, `runSweep`, `runCompare`, the [adapter](#adapters) types, `parseDiagnostics`, the report types, and helpers that turn a report into a list of issues worth investigating. Importing it has no side effects.
@@ -909,6 +938,12 @@ npm test        # builds, then runs the test suite against dist/
 
 `dist/` is committed on purpose, because installing from GitHub uses it as-is without a build step. Run `npm run build` and commit `dist/` with every source change. CI fails when `dist/` does not match the sources.
 
+The repository is also an npm workspace: the [Angular adapter](#angular) lives in `packages/angular` as its own package, `@push-based/tsc-diagnostics-angular`. Its `dist/` is not committed. `npm install` at the root installs its development dependencies (Angular and TypeScript 6.0) too. The adapter has no run-time dependency on the core package; it imports only types from it.
+
+```bash
+npm run test:angular   # builds the root dist/, then builds and tests packages/angular
+```
+
 ### Tests
 
 Tests use `node:test` and run against the built `dist/`. There is one test file per feature area, named `test/<area>.test.js`, and `npm test` runs exactly the files that match `test/*.test.js`. Fixtures go in `test/fixtures/` and never run as tests. Helpers shared between test files are in `test/helpers.js`, including `createWorkspace()`, which gives each test file its own temporary workspace. Extra arguments go to `node --test`, for example `npm test -- --test-name-pattern="aggregate"`.
@@ -917,8 +952,8 @@ Tests use `node:test` and run against the built `dist/`. There is one test file 
 
 Releases use [Nx Release](https://nx.dev/features/manage-releases) and two workflows that you start by hand from the Actions tab:
 
-1. **[Release](.github/workflows/release.yml)** works out the next version from the [conventional commits](https://www.conventionalcommits.org/) since the last `v*` tag: `fix:` bumps the patch version, `feat:` bumps the minor version, and `feat!:` or a `BREAKING CHANGE:` footer bumps the major version. It updates `package.json` and `CHANGELOG.md`, commits `release: <version>`, tags it `v<version>`, pushes to `main` and creates a GitHub release. It pushes as the PushBased Bot GitHub App.
-2. **[Publish](.github/workflows/publish.yml)** runs `nx release publish` on that tagged commit. `prepublishOnly` runs the tests first. The workflow uses npm trusted publishing, so the repository stores no npm token.
+1. **[Release](.github/workflows/release.yml)** works out the next version from the [conventional commits](https://www.conventionalcommits.org/) since the last `v*` tag: `fix:` bumps the patch version, `feat:` bumps the minor version, and `feat!:` or a `BREAKING CHANGE:` footer bumps the major version. Both packages, `@push-based/tsc-diagnostics` and `@push-based/tsc-diagnostics-angular`, always get the same version and share one tag. It updates both `package.json` files and `CHANGELOG.md`, commits `release: <version>`, tags it `v<version>`, pushes to `main` and creates a GitHub release. It pushes as the PushBased Bot GitHub App.
+2. **[Publish](.github/workflows/publish.yml)** runs `nx release publish` on that tagged commit, which publishes both packages. In each package, `prepublishOnly` builds it and runs its tests first. The workflow uses npm trusted publishing, so the repository stores no npm token.
 
 Commits that are not conventional, such as `Update readme`, do not count towards a version bump. Use conventional commit titles, or squash-merge pull requests with one.
 

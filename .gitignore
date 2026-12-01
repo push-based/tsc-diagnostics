@@ -7,3 +7,4 @@ node_modules
 ts-diagnostics/
 .nx/cache
 .nx/workspace-data
+packages/*/dist

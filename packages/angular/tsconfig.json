@@ -1,0 +1,21 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "node16",
+    "moduleResolution": "node16",
+    "lib": ["ES2022"],
+    "types": ["node"],
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "strict": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "declaration": true,
+    "sourceMap": false,
+    // Types only: the adapter never imports core at run time (see README).
+    "paths": {
+      "@push-based/tsc-diagnostics": ["../../dist/index.d.ts"]
+    }
+  },
+  "include": ["src/**/*"]
+}

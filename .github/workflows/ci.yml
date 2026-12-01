@@ -148,3 +148,75 @@ jobs:
             fi
             echo "ok: $command fails with the expected message"
           done
+
+  angular:
+    name: Angular adapter (compiler-cli ${{ matrix.angular }}, TypeScript ${{ matrix.typescript }}, ${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # compiler-cli 22 needs TypeScript 6.0 and Node ^22.22.3 || ^24.15.0.
+          - { angular: 22, typescript: "~6.0.3", node: 22, os: ubuntu-latest }
+          - { angular: 22, typescript: "~6.0.3", node: 24, os: ubuntu-latest }
+          - { angular: 22, typescript: "~6.0.3", node: 24, os: windows-latest }
+          # compiler-cli 21 needs TypeScript >=5.9 <6.1 and runs on Node 20.19+.
+          - { angular: 21, typescript: "~5.9.3", node: 20, os: ubuntu-latest }
+          - { angular: 21, typescript: "~5.9.3", node: 22, os: ubuntu-latest }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      # Resolve the adapter's dev dependencies for this row without the
+      # lockfile, which pins compiler-cli 22 with a nested typescript@6.0.
+      # npm 10 keeps that nested copy under compiler-cli 21 (which accepts
+      # it) even after `npm install typescript@5.9`, so a locked install
+      # would test TypeScript 6.0 in the 5.9 rows. Edits this checkout only.
+      - name: Install compiler-cli ${{ matrix.angular }} and TypeScript ${{ matrix.typescript }}
+        run: |
+          npm pkg set --workspace packages/angular \
+            "devDependencies.@angular/compiler-cli=^${{ matrix.angular }}.0.0" \
+            "devDependencies.@angular/compiler=^${{ matrix.angular }}.0.0" \
+            "devDependencies.@angular/core=^${{ matrix.angular }}.0.0" \
+            "devDependencies.typescript=${{ matrix.typescript }}"
+          rm package-lock.json
+          npm install --no-audit --no-fund
+
+      # The adapter tests run the root CLI from dist/.
+      - run: npm run build
+
+      - name: Check the versions the fixture resolves
+        working-directory: packages/angular/test/fixtures/lib
+        env:
+          EXPECTED_ANGULAR: ${{ matrix.angular }}
+          EXPECTED_TYPESCRIPT: ${{ matrix.typescript }}
+        run: |
+          node -e '
+            const { createRequire } = require("node:module");
+            const fromFixture = createRequire(process.cwd() + "/noop.js");
+            const cli = fromFixture.resolve("@angular/compiler-cli/package.json");
+            const angular = require(cli).version;
+            const typescript = createRequire(cli)("typescript/package.json").version;
+            console.log("compiler-cli", angular);
+            console.log("typescript (from compiler-cli)", typescript);
+            const wantTs = process.env.EXPECTED_TYPESCRIPT.replace(/^~/, "").split(".").slice(0, 2).join(".");
+            if (angular.split(".")[0] !== process.env.EXPECTED_ANGULAR || !typescript.startsWith(wantTs + ".")) {
+              console.error(`::error::expected compiler-cli ${process.env.EXPECTED_ANGULAR} with TypeScript ${wantTs}`);
+              process.exit(1);
+            }
+          '
+
+      - run: npm test
+        working-directory: packages/angular
+
+      - name: Check the package can be published
+        if: runner.os == 'Linux' && matrix.angular == 22 && matrix.node == 24
+        working-directory: packages/angular
+        run: npm publish --dry-run --ignore-scripts
