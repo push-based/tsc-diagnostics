@@ -559,6 +559,10 @@ npm test        # builds, then runs the test suite against dist/
 
 `dist/` is committed on purpose, because installing from GitHub uses it as-is without a build step. Run `npm run build` and commit `dist/` with every source change. CI fails when `dist/` does not match the sources.
 
+### Tests
+
+Tests use `node:test` and run against the built `dist/`. There is one test file per feature area, named `test/<area>.test.js`, and `npm test` runs exactly the files that match `test/*.test.js`. Fixtures go in `test/fixtures/` and never run as tests. Helpers shared between test files are in `test/helpers.js`, including `createWorkspace()`, which gives each test file its own temporary workspace. Extra arguments go to `node --test`, for example `npm test -- --test-name-pattern="aggregate"`.
+
 ### Releasing
 
 Releases use [Nx Release](https://nx.dev/features/manage-releases) and two workflows that you start by hand from the Actions tab:
