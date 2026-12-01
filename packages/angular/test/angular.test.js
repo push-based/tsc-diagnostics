@@ -172,6 +172,8 @@ describe("diagnostics --compiler <angular adapter>", () => {
         assert.notEqual(asError.status, 0);
         assert.equal(asError.report.exitCode, 1);
         assert.match(asError.report.stdout, /error NG8101/);
+        // Core counts the error although its code is not a TypeScript one.
+        assert.match(asError.stdout + asError.stderr, /ngc exited with code 1 \(1 compile error\)/);
 
         // The statistics do not depend on the setting, also with the
         // TypeScript-style extended statistics requested.
