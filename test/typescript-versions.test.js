@@ -119,6 +119,18 @@ describe("TypeScript JavaScript API check", () => {
             "fix-tsconfig-cli.js",
             "tsconfig-checks.js",
             "jsonc-edit.js",
+            "run-diagnostics.js",
+            "adapters/load.js",
+            "adapters/tsc.js",
+            "adapter.types.js",
+            "parse-diagnostics.js",
+            "render-report.js",
+            "trace-analysis.js",
+            "usage-error.js",
+            "sweep.js",
+            "sweep-variants.js",
+            "sweep-tsconfig.js",
+            "sweep-summary.js",
         ].map((file) => path.join(dist, file));
         const result = spawnSync(
             process.execPath,
