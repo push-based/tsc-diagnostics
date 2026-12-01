@@ -12,6 +12,7 @@ import { createRequire } from "node:module";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import type * as TypeScript from "typescript";
+import { UsageError } from "./usage-error";
 
 type TypeScriptApi = typeof TypeScript;
 
@@ -421,13 +422,13 @@ export function readJsonFile(file: string, what: string): unknown {
     try {
         text = readFileSync(file, "utf8");
     } catch (error) {
-        throw new Error(`Cannot read ${what} ${file}: ${(error as Error).message}`);
+        throw new UsageError(`Cannot read ${what} ${file}: ${(error as Error).message}`);
     }
 
     try {
         return JSON.parse(text);
     } catch (error) {
-        throw new Error(`${what} ${file} is not valid JSON: ${(error as Error).message}`);
+        throw new UsageError(`${what} ${file} is not valid JSON: ${(error as Error).message}`);
     }
 }
 

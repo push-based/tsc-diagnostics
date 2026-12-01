@@ -53,6 +53,7 @@ import {
     validateSweepVariants,
 } from "./sweep-variants";
 import { findCompilerArgument } from "./ts-diagnostics";
+import { UsageError } from "./usage-error";
 
 /** Options of `runSweep`. They mirror the `sweep` command's flags. */
 export interface RunSweepOptions {
@@ -206,7 +207,7 @@ function emptyRow(variant: Pick<SweepVariant, "name" | "override" | "impact" | "
  */
 export async function runSweep(options: RunSweepOptions): Promise<RunSweepResult> {
     if (!options || typeof options.targetRoot !== "string" || options.targetRoot === "") {
-        throw new Error("runSweep needs a targetRoot.");
+        throw new UsageError("runSweep needs a targetRoot.");
     }
 
     const quiet = options.quiet ?? false;
@@ -215,7 +216,7 @@ export async function runSweep(options: RunSweepOptions): Promise<RunSweepResult
     };
 
     if (options.build) {
-        throw new Error(
+        throw new UsageError(
             "sweep does not support --build: project references are not inherited " +
             "through \"extends\", so the temporary tsconfig files would compile something else.",
         );
@@ -224,13 +225,13 @@ export async function runSweep(options: RunSweepOptions): Promise<RunSweepResult
     const targetRoot = resolve(options.targetRoot);
 
     if (!existsSync(targetRoot) || !statSync(targetRoot).isDirectory()) {
-        throw new Error(`Target root ${targetRoot} is not a folder.`);
+        throw new UsageError(`Target root ${targetRoot} is not a folder.`);
     }
 
     const configPath = resolveTargetConfig(targetRoot, options.project ?? "tsconfig.json");
 
     if (!existsSync(configPath) || !statSync(configPath).isFile()) {
-        throw new Error(`tsconfig not found: ${configPath}`);
+        throw new UsageError(`tsconfig not found: ${configPath}`);
     }
 
     const name = validateReportName(options.name ?? `${basename(targetRoot)}-sweep`, "name");
@@ -241,7 +242,7 @@ export async function runSweep(options: RunSweepOptions): Promise<RunSweepResult
     const selected = filterSweepVariants(variants, options.only ?? []);
 
     if (selected.length === 0) {
-        throw new Error(
+        throw new UsageError(
             `--only ${(options.only ?? []).join(",")} matches no variant. ` +
             `Variants: ${variants.map((variant) => variant.name).join(", ")}`,
         );
@@ -410,7 +411,7 @@ export async function runSweep(options: RunSweepOptions): Promise<RunSweepResult
         progress(baseline.row);
 
         if (!hasStatistics(baseline.row)) {
-            throw new Error(
+            throw new UsageError(
                 `The baseline printed no statistics, so there is nothing to compare against. ` +
                 `Report: ${baselineRun.files.json}`,
             );
@@ -602,7 +603,7 @@ function requireValue(args: string[], index: number, option: string): string {
     const value = args[index];
 
     if (value === undefined || value === "") {
-        throw new Error(`Missing value for ${option}`);
+        throw new UsageError(`Missing value for ${option}`);
     }
 
     return value;
@@ -616,7 +617,7 @@ export async function parseSweepArgs(argv: string[]): Promise<RunSweepOptions> {
     const targetRoot = ownArgs[0];
 
     if (!targetRoot || targetRoot.startsWith("-")) {
-        throw new Error("The first argument must be the project root (the folder the compiler runs in).");
+        throw new UsageError("The first argument must be the project root (the folder the compiler runs in).");
     }
 
     const adapter = await loadAdapter(findCompilerArgument(ownArgs.slice(1)));
@@ -649,7 +650,7 @@ export async function parseSweepArgs(argv: string[]): Promise<RunSweepOptions> {
             case "--mode": {
                 const mode = requireValue(ownArgs, ++index, argument);
                 if (mode !== "diagnostics" && mode !== "extendedDiagnostics") {
-                    throw new Error(
+                    throw new UsageError(
                         `Invalid diagnostics mode "${mode}". Expected "diagnostics" or "extendedDiagnostics".`,
                     );
                 }
@@ -694,7 +695,7 @@ export async function parseSweepArgs(argv: string[]): Promise<RunSweepOptions> {
                 const spec = adapterOptionSpecs.get(argument);
 
                 if (!spec) {
-                    throw new Error(`Unknown option for sweep: ${argument}`);
+                    throw new UsageError(`Unknown option for sweep: ${argument}`);
                 }
 
                 (options.adapterOptions as Record<string, string | boolean>)[spec.name] =

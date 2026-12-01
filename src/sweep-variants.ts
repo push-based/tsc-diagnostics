@@ -3,6 +3,8 @@
  * override, compared against a baseline compile of the same tsconfig.
  */
 
+import { UsageError } from "./usage-error";
+
 /** Why a `skip` variant is not run. */
 export type SweepSkipKind =
     /** Only affects the language service (editors), not a batch compile. */
@@ -285,7 +287,7 @@ export function validateSweepVariants(value: unknown, source = "the variant list
     const list = isPlainObject(value) && Array.isArray(value.variants) ? value.variants : value;
 
     if (!Array.isArray(list)) {
-        throw new Error(
+        throw new UsageError(
             `Invalid ${source}: expected an array of variants, or { "variants": [...] }.`,
         );
     }
@@ -295,7 +297,7 @@ export function validateSweepVariants(value: unknown, source = "the variant list
 
     list.forEach((entry: unknown, index) => {
         const fail = (problem: string): never => {
-            throw new Error(`Invalid ${source}, ${describeEntry(index, entry)}: ${problem}`);
+            throw new UsageError(`Invalid ${source}, ${describeEntry(index, entry)}: ${problem}`);
         };
 
         if (!isPlainObject(entry)) {
@@ -370,7 +372,7 @@ export function validateSweepVariants(value: unknown, source = "the variant list
     });
 
     if (variants.length === 0) {
-        throw new Error(`Invalid ${source}: it has no variants.`);
+        throw new UsageError(`Invalid ${source}: it has no variants.`);
     }
 
     return variants;

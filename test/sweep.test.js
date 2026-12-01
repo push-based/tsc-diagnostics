@@ -35,6 +35,11 @@ const realAppRoot = fs.realpathSync(appRoot);
 
 let counter = 0;
 
+/** Usage errors print their message alone: no "Unhandled error:", no stack trace. */
+function assertNoStackTrace(output) {
+    assert.doesNotMatch(output, /Unhandled error|^\s+at /m);
+}
+
 /** Writes a variants file and returns its path. */
 function variantsFile(variants) {
     counter += 1;
@@ -224,6 +229,7 @@ describe("sweep command", () => {
 
         assert.equal(result.status, 1);
         assert.match(result.output, /--only nothing-like-this matches no variant/);
+        assertNoStackTrace(result.output);
         assert.equal(fs.existsSync(outputDir), false);
     });
 
@@ -240,6 +246,7 @@ describe("sweep command", () => {
 
         assert.equal(result.status, 1);
         assert.match(result.output, /entry 2 \("broken"\): "category" must be "measure" or "skip"/);
+        assertNoStackTrace(result.output);
         assert.equal(fs.existsSync(outputDir), false);
         assertProjectUntouched();
 
@@ -248,6 +255,7 @@ describe("sweep command", () => {
         const second = tscSweep("app", "--variants", notJson, "--output-dir", outputDir);
         assert.equal(second.status, 1);
         assert.match(second.output, /not valid JSON/);
+        assertNoStackTrace(second.output);
         assert.equal(fs.existsSync(outputDir), false);
     });
 
@@ -256,6 +264,7 @@ describe("sweep command", () => {
 
         assert.equal(result.status, 1);
         assert.match(result.output, /sweep does not support --build/);
+        assertNoStackTrace(result.output);
         assertProjectUntouched();
     });
 
