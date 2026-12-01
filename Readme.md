@@ -83,7 +83,7 @@ npm install --save-dev github:push-based/tsc-diagnostics#v1.0.0     # a tag
 npm install --save-dev github:push-based/tsc-diagnostics#<commit>   # an exact commit
 ```
 
-With pnpm, use the same specifier. With yarn, use `@push-based/tsc-diagnostics@github:push-based/tsc-diagnostics`. While the repository is private, you need read access to it, through an SSH key or HTTPS git credentials such as `gh auth setup-git`.
+With pnpm, use the same specifier. With yarn, use `@push-based/tsc-diagnostics@github:push-based/tsc-diagnostics`.
 
 ## Commands
 
@@ -198,7 +198,7 @@ Up to version 1.0.0, `--trace` always downloaded the analyzer with `npx`.
 
 Collect diagnostics JSON reports from folders, files or glob patterns into one JSON file and one HTML summary.
 
-Each project appears once. If `aggregate` finds several runs of a project, it uses the most recent one. It identifies a project by its folder, plus the `-p` tsconfig if one was given, so same-named folders such as `apps/web` and `libs/web` get separate entries.
+Each project appears once. If `aggregate` finds several runs of a project, it uses the most recent one. It identifies a project by its folder, the `-p` tsconfig if one was given, and the report name. Same-named folders such as `apps/web` and `libs/web` get separate rows, and so do runs of one tsconfig under different `--name` values. `aggregate` labels a row with its `--name`, or with its folder and `-p` path when the run had no name. If two labels would still match, it adds the `-p` path, then the folder.
 
 ```bash
 npx tsc-diagnostics aggregate <input-paths...> [options]
@@ -435,6 +435,204 @@ npx tsc-diagnostics list
 # List projects from a specific tsconfig
 npx tsc-diagnostics list --tsconfig ./tsconfig.json
 ```
+
+## Adapters
+
+An adapter plugs a compiler into `tsc-diagnostics`. The built-in adapter, `tsc`, runs the TypeScript compiler. Other compilers come from packages or local files and are chosen with `--compiler`. Everything after the compile (metrics, reports, `aggregate`, `compare`) works the same for every adapter.
+
+### Two modes
+
+- **Mode A: core runs the compiler.** The adapter returns the path of a Node.js script from `resolveCli`, and optionally changes the arguments in `buildArgs`. Core runs `node [--node-options] <cli> <args>` in the target root, copies its output to the console and records the command. This suits compilers with a `tsc`-compatible command line.
+- **Mode B: the adapter runs the compile.** The adapter implements `run` and returns the output. `ctx.spawnNode(script, args)` runs a Node.js script the same way core does in Mode A, so most adapters only have to ship a small runner script.
+
+An adapter implements either `resolveCli` (Mode A) or `run` (Mode B). An adapter with both, or with neither, is rejected when it is loaded.
+
+### Interface
+
+The types are exported from the package (`import type { CompilerAdapter } from "@push-based/tsc-diagnostics"`).
+
+```ts
+interface CompilerAdapter {
+  name: string;                 // stored as `compiler` in the report
+  supportsBuild: boolean;       // false: --build is rejected before anything runs
+  supportsTrace: boolean;       // false: --trace is rejected before anything runs
+  options?: AdapterOptionSpec[];
+  // Mode A
+  resolveCli?(ctx: CompilerContext): string;
+  buildArgs?(ctx: CompilerContext, baseArgs: string[]): string[];
+  // Mode B
+  run?(ctx: CompilerContext): Promise<CompilerRunOutput>;
+  setup?(ctx: CompilerContext): Promise<void>;
+  teardown?(ctx: CompilerContext): Promise<void>;
+  validate?(ctx: CompilerContext, result: CompilerRunOutput): string[];
+  nxExternalDependencies?: string[]; // packages whose version affects the result
+}
+
+interface AdapterOptionSpec {
+  name: string;                 // "no-emit" adds the flag --no-emit
+  type: "boolean" | "string";
+  description: string;
+}
+
+interface CompilerContext {
+  targetRoot: string;           // absolute; the compiler's working directory
+  project?: string;             // absolute tsconfig path, when -p was given
+  mode: "diagnostics" | "extendedDiagnostics";
+  build: boolean;
+  pretty: boolean;
+  tracePath?: string;           // directory for trace files, with --trace
+  outputDir: string;            // this run's report folder
+  extraArgs: string[];          // everything after `--`
+  adapterOptions: Record<string, string | boolean>;
+  nodeOptions: string[];        // from --node-options
+  typescriptPath?: string;      // from --typescript, as given
+  quiet: boolean;               // the caller asked for no console output
+  spawnNode(script: string, args: string[]): Promise<CompilerRunOutput>;
+}
+
+interface CompilerRunOutput {
+  command: string[];
+  exitCode: number | null;
+  signal: NodeJS.Signals | null;
+  stdout: string;
+  stderr: string;
+}
+```
+
+- **One context per run.** Core passes the same `ctx` object to every method in a run, so an adapter can keep per-run state in a `WeakMap` keyed by it.
+- **Call order:** `resolveCli` (Mode A) → `--fix` → `setup` → compile (`buildArgs` and the spawn, or `run`) → metrics → `validate` → trace analysis → reports → `teardown`. `resolveCli` comes first, so a compiler that cannot be found stops the run before `--fix` changes any tsconfig.
+- **`teardown` always runs** once the run has started, also when `resolveCli`, `setup` or the compile throws. An error from `teardown` is printed as a warning and does not replace the run's own result or error.
+- **`baseArgs`** are the arguments `tsc` would get: `--project <path>` or `--build [<path>]`, `--diagnostics` or `--extendedDiagnostics`, `--pretty <bool>`, `--generateTrace <dir>` with `--trace`, then the extra arguments. The `-p` value in them is the path as the user gave it (or the absolute path, when it was found from the current directory and not in the target root); `ctx.project` is the absolute path.
+- **Adapter options.** Each declared option becomes a flag of `diagnostics`; a flag that neither core nor the active adapter declares is still an error. Values are in `ctx.adapterOptions` under the declared `name` (`"no-emit"`, not `noEmit`). Boolean options are always present (`false` unless given); string options only when given. An option may not reuse a name `diagnostics` already has (`mode`, `project`, `trace`, `compiler`, …).
+- **A failing compile is not an error.** Return a non-zero `exitCode`; the reports are written and the CLI exits with that code. Throw only when the compile could not run at all.
+- **Errors meant for the user.** Throw a `UsageError` (exported by this package, or any `Error` whose `name` is `"UsageError"`) for a problem the user has to fix, such as a missing dependency or a bad option value. The CLI prints its message alone. Any other error is printed with its stack trace, as a bug.
+
+### Statistics contract
+
+Core reads metrics from `stdout` and `stderr` of every adapter with the same parser. The compiler has to print its statistics the way `tsc --diagnostics` does:
+
+```
+Files:                         412
+Lines of TypeScript:         9,876
+Memory used:               183456K
+Check time:                  1.23s
+Emit time:                    12ms
+Cache hit rate:                45%
+```
+
+- One statistic per line: the label starts in the first column with a letter, then `:`, at least one space, and the value.
+- Values are counts (`1234` or `1,234`), seconds (`1.23s`), milliseconds (`12ms`), memory (`123K`, `45M`, also `KB`/`KiB`/`MB`/`MiB`) or percentages (`45%`).
+- The label becomes the metric key in camelCase (`Check time` → `checkTime`). Use tsc's labels (`Files`, `Lines`, `Identifiers`, `Symbols`, `Types`, `Instantiations`, `Memory used`, `Parse time`, `Bind time`, `Check time`, `Emit time`, `Total time`, …) so the HTML report and `compare` recognise them.
+- Lines that do not match, such as compile errors, are ignored.
+
+When an adapter cannot capture statistics, `validate` should say so: its warnings are printed and stored in the report.
+
+### How `--compiler` finds an adapter
+
+`--compiler tsc` (the default) is built in. For any other value, `tsc-diagnostics` tries, resolving from the current working directory:
+
+1. the package `@push-based/tsc-diagnostics-<value>`,
+2. the package `<value>`,
+3. the file `<value>`, relative to the current working directory or absolute.
+
+Steps 1 and 2 are skipped for values that start with `.` or are absolute paths, and step 1 is skipped for scoped package names. The module is loaded with `import()`, so ES modules and CommonJS modules both work. It must export the adapter as `default` or as `adapter`. When nothing is found, the error lists every candidate that was tried. With several target roots, the adapter is loaded once.
+
+### Example adapter
+
+A Mode B adapter in a single file, `./tools/my-compiler-adapter.mjs`. Its runner script prints the statistics in the format above.
+
+```js
+import { fileURLToPath } from "node:url";
+
+const runner = fileURLToPath(new URL("./my-compiler-runner.mjs", import.meta.url));
+
+export default {
+  name: "my-compiler",
+  supportsBuild: false,
+  supportsTrace: false,
+  options: [{ name: "strict-templates", type: "boolean", description: "Check templates strictly." }],
+  run(ctx) {
+    const args = [ctx.project ?? "tsconfig.json", ctx.mode];
+    if (ctx.adapterOptions["strict-templates"]) args.push("--strict-templates");
+    return ctx.spawnNode(runner, args);
+  },
+  validate(ctx, output) {
+    return /^Check time:/m.test(output.stdout) ? [] : ["my-compiler printed no statistics"];
+  },
+};
+```
+
+```bash
+npx tsc-diagnostics diagnostics ./packages/app --compiler ./tools/my-compiler-adapter.mjs --strict-templates
+```
+
+## Angular
+
+Stock `ngc` accepts `--diagnostics` and `--extendedDiagnostics` but prints nothing. The adapter package `@push-based/tsc-diagnostics-angular` compiles an Angular project through the public API of `@angular/compiler-cli` and prints the statistics `tsc` would print, so Angular projects get the same reports, `aggregate` and `compare` as plain TypeScript projects.
+
+```bash
+npm install --save-dev @push-based/tsc-diagnostics @push-based/tsc-diagnostics-angular
+npx tsc-diagnostics diagnostics ./projects/my-lib -p tsconfig.lib.json --compiler angular --mode extendedDiagnostics
+```
+
+`--compiler angular` finds the package by name (see [How `--compiler` finds an adapter](#how---compiler-finds-an-adapter)). Reports show `ngc` as the compiler.
+
+What it does:
+
+- Loads `@angular/compiler-cli` from the target root, and `typescript` from compiler-cli's own location: TypeScript keeps its performance counters in the copy that compiles, so that is the copy that has to be read.
+- Compiles the way `ngc -p <tsconfig>` does (`readConfiguration`, `performCompilation`), in a separate Node.js process, so `--node-options` applies and memory is measured for the compile alone.
+- Prints the statistics with the labels, order and arithmetic of the `tsc` version in use: `Files`, `Lines` (`Lines of Library`, `Lines of Definitions`, … with `--extendedDiagnostics`), `Identifiers`, `Symbols`, `Types`, `Instantiations`, `Memory used`, and `Parse`, `Bind`, `Check`, `Emit` and `Total` time. With `--extendedDiagnostics` it also prints every other TypeScript measure (`Program time`, `ResolveModule time`, …) and, after `Total time`, Angular's own phases as `Angular <phase> time` lines (`Angular Analysis time`, `Angular TcbGeneration time`, …), when the installed compiler-cli exposes them.
+- Prints errors as `ngc` does, including template type-check errors. A compile error makes the run fail; the statistics are still recorded.
+- `--trace` writes `trace.json` and `types.json`, as `tsc --generateTrace` does.
+
+Output: by default the project is emitted, so the timings include Angular's code generation, but into a temporary folder (`tsd-ngc-*` in the system temp folder) that is deleted after the run. The project's `outDir`, `declarationDir` and `tsBuildInfoFile` are never written. `--no-emit` compiles without emitting; `Emit time` is then `0.00s`.
+
+Limits:
+
+- `--build` is not supported.
+- Arguments after `--` are rejected. Set compiler options in the tsconfig instead.
+- The `diagnostics` and `extendedDiagnostics` options of the tsconfig are ignored; `--mode` decides what is printed.
+
+Requirements: `@angular/compiler-cli` 19 or newer and a TypeScript version it supports, both installed in the project. The Node.js version has to satisfy the installed Angular version: Angular 22 needs Node.js `^22.22.3 || ^24.15.0`, Angular 21 runs on Node.js 20.19 and newer. The adapter package is published to npm only; it cannot be installed from GitHub.
+
+### Diagnosing what a build compiles: `tsc-diagnostics-angular dump`
+
+For Angular libraries and applications, the tsconfig on disk is not what the build compiles. ng-packagr, `@angular/build` and Nx change options and root files in memory before they create the Angular program: ng-packagr compiles each entry point separately with its own `rootDir`, `paths` to the other entry points' output, `flatModuleId` and more; `@angular/build` turns off `outDir` and declarations and adds resolve conditions. The adapter compiles one tsconfig, so it needs a file with the options the build really used. The `dump` command of the adapter package writes one:
+
+```bash
+npx tsc-diagnostics-angular dump --out-dir dist/tsconfig-dumps -- npx ng-packagr -p projects/my-lib/ng-package.json
+npx tsc-diagnostics diagnostics projects/my-lib --compiler angular -p dist/tsconfig-dumps/projects/my-lib/src/tsconfig.diagnose.json
+```
+
+How it works: the build command runs with `--require <preload>` added to `NODE_OPTIONS` (what is already there is kept). The preload, `@push-based/tsc-diagnostics-angular/dump-preload`, wraps the methods of the public `NgtscProgram` class of `@angular/compiler-cli`, which every Angular builder creates once per compilation. The first call on each program writes that program's options and root files. It runs in every Node.js process and worker thread of the build, does not change `node_modules` and does not depend on builder internals.
+
+Layout: one file per compilation, `<out-dir>/<folder relative to the current directory>/tsconfig.diagnose.json`. The folder is the entry point's `rootDir` for libraries (one file per entry point, secondary entry points included) and the tsconfig's folder for everything else. A tsconfig that Nx generates under `tmp/<project root>/build/` is mapped back to `<project root>`.
+
+```json
+{
+  "_entryPoint": "@my/lib",
+  "_tsconfig": "/repo/projects/my-lib/tsconfig.lib.json",
+  "_generatedAt": "2026-11-30T12:00:00.000Z",
+  "_dumpedBy": "@push-based/tsc-diagnostics-angular 1.1.0",
+  "compilerOptions": { "...": "TypeScript options, as `tsc --showConfig` writes them" },
+  "angularCompilerOptions": { "...": "every other option of the program" },
+  "files": ["/repo/projects/my-lib/src/public-api.ts"]
+}
+```
+
+- Paths are absolute, so a dump works wherever it is stored. `paths` targets are made absolute too when there is no `baseUrl` (they resolve against the tsconfig that declared them, not the dump).
+- Root files that do not exist on disk (type-check shims, the flat module index) are left out; the compiler adds them again.
+- When the build sets neither `rootDir` nor `outDir` (`@angular/build` reads the tsconfig with `outDir` unset), the dump gets `rootDir` set to the folder that holds the program's sources. Otherwise TypeScript 6 would take the dump's own folder as `rootDir` once the adapter sets its temporary `outDir`, and fail with TS6059. Application dumps therefore have a `rootDir` and no `outDir`.
+
+The command:
+
+- `--out-dir <dir>` (required) is the output root. `--json` prints the list of dumps as JSON on stdout (`path`, `entryPoint`, `tsconfig`, `files`, `programFiles`, …) and sends the build's own stdout to stderr.
+- The build command after `--` runs without a shell, with your console attached. On Windows, run a tool's script with `node` (`node node_modules/ng-packagr/src/cli/main.js …`) rather than a `.cmd` shim such as `npx`.
+- The exit code is the build's. When the build succeeds but nothing was dumped, the command fails and names the usual causes: the build was served from a cache (for Nx, add `--skip-nx-cache`), or `@angular/compiler-cli` cannot be resolved from the current directory (run it from the workspace root).
+- The preload can be used without the command: set `TSD_DUMP_DIR` to the output root and add `--require <path>` to `NODE_OPTIONS`, with the path from `node -p "require.resolve('@push-based/tsc-diagnostics-angular/dump-preload')"`. `TSD_DUMP_ROOT` changes the folder the layout is relative to (default: each process's current directory).
+- From code: `import { dump } from "@push-based/tsc-diagnostics-angular"`, then `await dump({ outDir, command: ["node", "build.js"], cwd, env })` returns `{ exitCode, files, warnings }`. It does not fail when nothing was dumped.
+
+What a dump does not capture: the builder's own compiler host (ng-packagr's and `@angular/build`'s caching hosts, in-memory stylesheet processing and resource loading) and incremental state from earlier builds. The timings come from the adapter compiling the dump cold, not from the build. Options the builder adds for itself are written as found (for example `incremental` with a `tsBuildInfoFile` in the builder's cache, or `@angular/build`'s `customConditions`); the adapter moves `tsBuildInfoFile` into its temporary folder. Internal options whose names start with `_` are left out.
 
 ## Output
 
@@ -690,7 +888,7 @@ Generate a trace and analyze it:
 
 ```bash
 tsc --generateTrace trace
-typescript-analyze-trace trace
+npx analyze-trace trace
 ```
 
 After a fix, run both again to check that the hot spots shrank and no new ones appeared.
@@ -702,204 +900,6 @@ tsc --generateCpuProfile profile.cpuprofile
 ```
 
 Open `profile.cpuprofile` in the Performance tab of Chrome DevTools to see which compiler functions take the most CPU time.
-
-## Adapters
-
-An adapter plugs a compiler into `tsc-diagnostics`. The built-in adapter, `tsc`, runs the TypeScript compiler. Other compilers come from packages or local files and are chosen with `--compiler`. Everything after the compile (metrics, reports, `aggregate`, `compare`) works the same for every adapter.
-
-### Two modes
-
-- **Mode A: core runs the compiler.** The adapter returns the path of a Node.js script from `resolveCli`, and optionally changes the arguments in `buildArgs`. Core runs `node [--node-options] <cli> <args>` in the target root, copies its output to the console and records the command. This suits compilers with a `tsc`-compatible command line.
-- **Mode B: the adapter runs the compile.** The adapter implements `run` and returns the output. `ctx.spawnNode(script, args)` runs a Node.js script the same way core does in Mode A, so most adapters only have to ship a small runner script.
-
-An adapter implements either `resolveCli` (Mode A) or `run` (Mode B). An adapter with both, or with neither, is rejected when it is loaded.
-
-### Interface
-
-The types are exported from the package (`import type { CompilerAdapter } from "@push-based/tsc-diagnostics"`).
-
-```ts
-interface CompilerAdapter {
-  name: string;                 // stored as `compiler` in the report
-  supportsBuild: boolean;       // false: --build is rejected before anything runs
-  supportsTrace: boolean;       // false: --trace is rejected before anything runs
-  options?: AdapterOptionSpec[];
-  // Mode A
-  resolveCli?(ctx: CompilerContext): string;
-  buildArgs?(ctx: CompilerContext, baseArgs: string[]): string[];
-  // Mode B
-  run?(ctx: CompilerContext): Promise<CompilerRunOutput>;
-  setup?(ctx: CompilerContext): Promise<void>;
-  teardown?(ctx: CompilerContext): Promise<void>;
-  validate?(ctx: CompilerContext, result: CompilerRunOutput): string[];
-  nxExternalDependencies?: string[]; // packages whose version affects the result
-}
-
-interface AdapterOptionSpec {
-  name: string;                 // "no-emit" adds the flag --no-emit
-  type: "boolean" | "string";
-  description: string;
-}
-
-interface CompilerContext {
-  targetRoot: string;           // absolute; the compiler's working directory
-  project?: string;             // absolute tsconfig path, when -p was given
-  mode: "diagnostics" | "extendedDiagnostics";
-  build: boolean;
-  pretty: boolean;
-  tracePath?: string;           // directory for trace files, with --trace
-  outputDir: string;            // this run's report folder
-  extraArgs: string[];          // everything after `--`
-  adapterOptions: Record<string, string | boolean>;
-  nodeOptions: string[];        // from --node-options
-  typescriptPath?: string;      // from --typescript, as given
-  quiet: boolean;               // the caller asked for no console output
-  spawnNode(script: string, args: string[]): Promise<CompilerRunOutput>;
-}
-
-interface CompilerRunOutput {
-  command: string[];
-  exitCode: number | null;
-  signal: NodeJS.Signals | null;
-  stdout: string;
-  stderr: string;
-}
-```
-
-- **One context per run.** Core passes the same `ctx` object to every method in a run, so an adapter can keep per-run state in a `WeakMap` keyed by it.
-- **Call order:** `resolveCli` (Mode A) → `--fix` → `setup` → compile (`buildArgs` and the spawn, or `run`) → metrics → `validate` → trace analysis → reports → `teardown`. `resolveCli` comes first, so a compiler that cannot be found stops the run before `--fix` changes any tsconfig.
-- **`teardown` always runs** once the run has started, also when `resolveCli`, `setup` or the compile throws. An error from `teardown` is printed as a warning and does not replace the run's own result or error.
-- **`baseArgs`** are the arguments `tsc` would get: `--project <path>` or `--build [<path>]`, `--diagnostics` or `--extendedDiagnostics`, `--pretty <bool>`, `--generateTrace <dir>` with `--trace`, then the extra arguments. The `-p` value in them is the path as the user gave it (or the absolute path, when it was found from the current directory and not in the target root); `ctx.project` is the absolute path.
-- **Adapter options.** Each declared option becomes a flag of `diagnostics`; a flag that neither core nor the active adapter declares is still an error. Values are in `ctx.adapterOptions` under the declared `name` (`"no-emit"`, not `noEmit`). Boolean options are always present (`false` unless given); string options only when given. An option may not reuse a name `diagnostics` already has (`mode`, `project`, `trace`, `compiler`, …).
-- **A failing compile is not an error.** Return a non-zero `exitCode`; the reports are written and the CLI exits with that code. Throw only when the compile could not run at all.
-- **Errors meant for the user.** Throw a `UsageError` (exported by this package, or any `Error` whose `name` is `"UsageError"`) for a problem the user has to fix, such as a missing dependency or a bad option value. The CLI prints its message alone. Any other error is printed with its stack trace, as a bug.
-
-### Statistics contract
-
-Core reads metrics from `stdout` and `stderr` of every adapter with the same parser. The compiler has to print its statistics the way `tsc --diagnostics` does:
-
-```
-Files:                         412
-Lines of TypeScript:         9,876
-Memory used:               183456K
-Check time:                  1.23s
-Emit time:                    12ms
-Cache hit rate:                45%
-```
-
-- One statistic per line: the label starts in the first column with a letter, then `:`, at least one space, and the value.
-- Values are counts (`1234` or `1,234`), seconds (`1.23s`), milliseconds (`12ms`), memory (`123K`, `45M`, also `KB`/`KiB`/`MB`/`MiB`) or percentages (`45%`).
-- The label becomes the metric key in camelCase (`Check time` → `checkTime`). Use tsc's labels (`Files`, `Lines`, `Identifiers`, `Symbols`, `Types`, `Instantiations`, `Memory used`, `Parse time`, `Bind time`, `Check time`, `Emit time`, `Total time`, …) so the HTML report and `compare` recognise them.
-- Lines that do not match, such as compile errors, are ignored.
-
-When an adapter cannot capture statistics, `validate` should say so: its warnings are printed and stored in the report.
-
-### How `--compiler` finds an adapter
-
-`--compiler tsc` (the default) is built in. For any other value, `tsc-diagnostics` tries, resolving from the current working directory:
-
-1. the package `@push-based/tsc-diagnostics-<value>`,
-2. the package `<value>`,
-3. the file `<value>`, relative to the current working directory or absolute.
-
-Steps 1 and 2 are skipped for values that start with `.` or are absolute paths, and step 1 is skipped for scoped package names. The module is loaded with `import()`, so ES modules and CommonJS modules both work. It must export the adapter as `default` or as `adapter`. When nothing is found, the error lists every candidate that was tried. With several target roots, the adapter is loaded once.
-
-### Example adapter
-
-A Mode B adapter in a single file, `./tools/my-compiler-adapter.mjs`. Its runner script prints the statistics in the format above.
-
-```js
-import { fileURLToPath } from "node:url";
-
-const runner = fileURLToPath(new URL("./my-compiler-runner.mjs", import.meta.url));
-
-export default {
-  name: "my-compiler",
-  supportsBuild: false,
-  supportsTrace: false,
-  options: [{ name: "strict-templates", type: "boolean", description: "Check templates strictly." }],
-  run(ctx) {
-    const args = [ctx.project ?? "tsconfig.json", ctx.mode];
-    if (ctx.adapterOptions["strict-templates"]) args.push("--strict-templates");
-    return ctx.spawnNode(runner, args);
-  },
-  validate(ctx, output) {
-    return /^Check time:/m.test(output.stdout) ? [] : ["my-compiler printed no statistics"];
-  },
-};
-```
-
-```bash
-npx tsc-diagnostics diagnostics ./packages/app --compiler ./tools/my-compiler-adapter.mjs --strict-templates
-```
-
-## Angular
-
-Stock `ngc` accepts `--diagnostics` and `--extendedDiagnostics` but prints nothing. The adapter package `@push-based/tsc-diagnostics-angular` compiles an Angular project through the public API of `@angular/compiler-cli` and prints the statistics `tsc` would print, so Angular projects get the same reports, `aggregate` and `compare` as plain TypeScript projects.
-
-```bash
-npm install --save-dev @push-based/tsc-diagnostics @push-based/tsc-diagnostics-angular
-npx tsc-diagnostics diagnostics ./projects/my-lib -p tsconfig.lib.json --compiler angular --mode extendedDiagnostics
-```
-
-`--compiler angular` finds the package by name (see [How `--compiler` finds an adapter](#how---compiler-finds-an-adapter)). Reports show `ngc` as the compiler.
-
-What it does:
-
-- Loads `@angular/compiler-cli` from the target root, and `typescript` from compiler-cli's own location: TypeScript keeps its performance counters in the copy that compiles, so that is the copy that has to be read.
-- Compiles the way `ngc -p <tsconfig>` does (`readConfiguration`, `performCompilation`), in a separate Node.js process, so `--node-options` applies and memory is measured for the compile alone.
-- Prints the statistics with the labels, order and arithmetic of the `tsc` version in use: `Files`, `Lines` (`Lines of Library`, `Lines of Definitions`, … with `--extendedDiagnostics`), `Identifiers`, `Symbols`, `Types`, `Instantiations`, `Memory used`, and `Parse`, `Bind`, `Check`, `Emit` and `Total` time. With `--extendedDiagnostics` it also prints every other TypeScript measure (`Program time`, `ResolveModule time`, …) and, after `Total time`, Angular's own phases as `Angular <phase> time` lines (`Angular Analysis time`, `Angular TcbGeneration time`, …), when the installed compiler-cli exposes them.
-- Prints errors as `ngc` does, including template type-check errors. A compile error makes the run fail; the statistics are still recorded.
-- `--trace` writes `trace.json` and `types.json`, as `tsc --generateTrace` does.
-
-Output: by default the project is emitted, so the timings include Angular's code generation, but into a temporary folder (`tsd-ngc-*` in the system temp folder) that is deleted after the run. The project's `outDir`, `declarationDir` and `tsBuildInfoFile` are never written. `--no-emit` compiles without emitting; `Emit time` is then `0.00s`.
-
-Limits:
-
-- `--build` is not supported.
-- Arguments after `--` are rejected. Set compiler options in the tsconfig instead.
-- The `diagnostics` and `extendedDiagnostics` options of the tsconfig are ignored; `--mode` decides what is printed.
-
-### Diagnosing what a build compiles: `tsc-diagnostics-angular dump`
-
-For Angular libraries and applications, the tsconfig on disk is not what the build compiles. ng-packagr, `@angular/build` and Nx change options and root files in memory before they create the Angular program: ng-packagr compiles each entry point separately with its own `rootDir`, `paths` to the other entry points' output, `flatModuleId` and more; `@angular/build` turns off `outDir` and declarations and adds resolve conditions. The adapter compiles one tsconfig, so it needs a file with the options the build really used. The `dump` command of the adapter package writes one:
-
-```bash
-npx tsc-diagnostics-angular dump --out-dir dist/tsconfig-dumps -- npx ng-packagr -p projects/my-lib/ng-package.json
-npx tsc-diagnostics diagnostics projects/my-lib --compiler angular -p dist/tsconfig-dumps/projects/my-lib/src/tsconfig.diagnose.json
-```
-
-How it works: the build command runs with `--require <preload>` added to `NODE_OPTIONS` (what is already there is kept). The preload, `@push-based/tsc-diagnostics-angular/dump-preload`, wraps the methods of the public `NgtscProgram` class of `@angular/compiler-cli`, which every Angular builder creates once per compilation. The first call on each program writes that program's options and root files. It runs in every Node.js process and worker thread of the build, does not change `node_modules` and does not depend on builder internals.
-
-Layout: one file per compilation, `<out-dir>/<folder relative to the current directory>/tsconfig.diagnose.json`. The folder is the entry point's `rootDir` for libraries (one file per entry point, secondary entry points included) and the tsconfig's folder for everything else. A tsconfig that Nx generates under `tmp/<project root>/build/` is mapped back to `<project root>`.
-
-```json
-{
-  "_entryPoint": "@my/lib",
-  "_tsconfig": "/repo/projects/my-lib/tsconfig.lib.json",
-  "_generatedAt": "2026-11-30T12:00:00.000Z",
-  "_dumpedBy": "@push-based/tsc-diagnostics-angular 1.1.0",
-  "compilerOptions": { "...": "TypeScript options, as `tsc --showConfig` writes them" },
-  "angularCompilerOptions": { "...": "every other option of the program" },
-  "files": ["/repo/projects/my-lib/src/public-api.ts"]
-}
-```
-
-- Paths are absolute, so a dump works wherever it is stored. `paths` targets are made absolute too when there is no `baseUrl` (they resolve against the tsconfig that declared them, not the dump).
-- Root files that do not exist on disk (type-check shims, the flat module index) are left out; the compiler adds them again.
-- When the build sets neither `rootDir` nor `outDir` (`@angular/build` reads the tsconfig with `outDir` unset), the dump gets `rootDir` set to the folder that holds the program's sources. Otherwise TypeScript 6 would take the dump's own folder as `rootDir` once the adapter sets its temporary `outDir`, and fail with TS6059. Application dumps therefore have a `rootDir` and no `outDir`.
-
-The command:
-
-- `--out-dir <dir>` (required) is the output root. `--json` prints the list of dumps as JSON on stdout (`path`, `entryPoint`, `tsconfig`, `files`, `programFiles`, …) and sends the build's own stdout to stderr.
-- The build command after `--` runs without a shell, with your console attached. On Windows, run a tool's script with `node` (`node node_modules/ng-packagr/src/cli/main.js …`) rather than a `.cmd` shim such as `npx`.
-- The exit code is the build's. When the build succeeds but nothing was dumped, the command fails and names the usual causes: the build was served from a cache (for Nx, add `--skip-nx-cache`), or `@angular/compiler-cli` cannot be resolved from the current directory (run it from the workspace root).
-- The preload can be used without the command: set `TSD_DUMP_DIR` to the output root and add `--require <path>` to `NODE_OPTIONS`, with the path from `node -p "require.resolve('@push-based/tsc-diagnostics-angular/dump-preload')"`. `TSD_DUMP_ROOT` changes the folder the layout is relative to (default: each process's current directory).
-- From code: `import { dump } from "@push-based/tsc-diagnostics-angular"`, then `await dump({ outDir, command: ["node", "build.js"], cwd, env })` returns `{ exitCode, files, warnings }`. It does not fail when nothing was dumped.
-
-What a dump does not capture: the builder's own compiler host (ng-packagr's and `@angular/build`'s caching hosts, in-memory stylesheet processing and resource loading) and incremental state from earlier builds. The timings come from the adapter compiling the dump cold, not from the build. Options the builder adds for itself are written as found (for example `incremental` with a `tsBuildInfoFile` in the builder's cache, or `@angular/build`'s `customConditions`); the adapter moves `tsBuildInfoFile` into its temporary folder. Internal options whose names start with `_` are left out.
-
-Requirements: `@angular/compiler-cli` 19 or newer and a TypeScript version it supports, both installed in the project. The Node.js version has to satisfy the installed Angular version: Angular 22 needs Node.js `^22.22.3 || ^24.15.0`, Angular 21 runs on Node.js 20.19 and newer. The adapter package is published to npm only; it cannot be installed from GitHub.
 
 ## Programmatic API
 
@@ -979,7 +979,7 @@ npm test        # builds, then runs the test suite against dist/
 
 `dist/` is committed on purpose, because installing from GitHub uses it as-is without a build step. Run `npm run build` and commit `dist/` with every source change. CI fails when `dist/` does not match the sources.
 
-The repository is also an npm workspace: the [Angular adapter](#angular) lives in `packages/angular` as its own package, `@push-based/tsc-diagnostics-angular`. Its `dist/` is not committed. `npm install` at the root installs its development dependencies (Angular and TypeScript 6.0) too. The adapter has no run-time dependency on the core package; it imports only types from it.
+The repository is also an npm workspace: the [Angular adapter](#angular) lives in `packages/angular` as its own package, `@push-based/tsc-diagnostics-angular`. Its `dist/` is not committed. `npm install` at the root installs its development dependencies (`@angular/compiler-cli`, `ng-packagr`, `@angular/build` and TypeScript 6.0) too. The adapter has no run-time dependency on the core package; it imports only types from it.
 
 ```bash
 npm run test:angular   # builds the root dist/, then builds and tests packages/angular
@@ -1007,5 +1007,5 @@ Afterwards consumers can install `@push-based/tsc-diagnostics@<version>` or pin 
 - Install the PushBased Bot GitHub App on this repository. If `main` requires pull requests, add `push-based-bot` to the actors allowed to bypass that rule, or the Release workflow cannot push.
 - Create an environment named `release` under Settings > Environments. Add the variable `GH_APP_ID` (`2781189`) and the secret `GH_APP_PRIVATE_KEY` (ask the engineering manager) to it. Both workflows run in this environment.
 - Publish the first version by hand, because npm only lets you add a trusted publisher once the package exists: run `npm login`, then `npx nx release publish --first-release` from a clean checkout of `main`. Then tag that commit `v1.0.0`, push the tag and create a GitHub release from the 1.0.0 entry in `CHANGELOG.md`, so the next Release run starts from it.
+- `@push-based/tsc-diagnostics-angular` is not on npm yet. Publish its first version by hand as well (`npm publish` in `packages/angular`, after `npm ci` at the root), then add a trusted publisher for it the same way as below. Until then, the Publish workflow cannot publish it.
 - On npm, open the package's settings page and add a trusted publisher for GitHub Actions with organization `push-based`, repository `tsc-diagnostics`, workflow `publish.yml` and environment `release`. If no publish succeeds through a new trusted publisher within 48 hours, it expires and you have to create it again.
-- npm only generates provenance for packages published from a public repository. While this repository is private, packages go out without it.

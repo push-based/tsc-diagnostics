@@ -10,7 +10,7 @@ Stock `ngc` accepts `--diagnostics` and `--extendedDiagnostics` but prints nothi
 npm install --save-dev @push-based/tsc-diagnostics @push-based/tsc-diagnostics-angular
 ```
 
-Peer dependencies, installed in your project: `@push-based/tsc-diagnostics`, `@angular/compiler-cli` 19 or newer, and a `typescript` version that compiler-cli supports.
+Peer dependencies, installed in your project: `@push-based/tsc-diagnostics` 1.1 or newer, `@angular/compiler-cli` 19 or newer, and a `typescript` version that compiler-cli supports.
 
 The Node.js version has to satisfy your Angular version: Angular 22 needs Node.js `^22.22.3 || ^24.15.0`, Angular 21 runs on Node.js 20.19 and newer.
 
@@ -25,7 +25,7 @@ npx tsc-diagnostics diagnostics ./projects/my-lib -p tsconfig.lib.json --compile
 - Reports show `ngc` as the compiler.
 - By default the project is emitted into a temporary folder that is deleted after the run, so the timings include Angular's code generation and your output folders are never written. `--no-emit` skips emitting; `Emit time` is then `0.00s`.
 - `--extendedDiagnostics` adds Angular's own phase timings (`Angular Analysis time`, …) after `Total time`.
-- `--trace` writes `trace.json` and `types.json`.
+- `--trace` writes `trace.json` and `types.json`. Core runs `@typescript/analyze-trace` on them when it is installed; otherwise it skips the analysis with a warning (see [Trace analysis](https://github.com/push-based/tsc-diagnostics#trace-analysis)). `--no-analyze-trace` writes the trace only.
 - `--build` and arguments after `--` are not supported.
 
 See the [Angular section](https://github.com/push-based/tsc-diagnostics#angular) of the main README for what is measured and how.
