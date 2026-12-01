@@ -18,6 +18,8 @@ export interface CliOptions {
     typescriptPath?: string;
     trace: boolean;
     analyzeTrace: boolean;
+    /** Fall back to `npx` when `@typescript/analyze-trace` is not installed. */
+    allowNpx: boolean;
     outputBase?: string;
     /** Exact parent of the run folder: `<outputDir>/<timestamp>/`. */
     outputDir?: string;

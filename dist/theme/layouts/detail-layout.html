@@ -430,7 +430,7 @@
 
     <!-- SLOT_BELOW_HEADER: notice shown when tsc exited unsuccessfully -->
     <section id="compileFailureNotice" class="mb-6 hidden pb-card pb-card--bad" role="alert" style="background: rgba(215,0,51,.08);"></section>
-    <!-- notice listing the compiler adapter's warnings (report.warnings) -->
+    <!-- notice listing the run's warnings (report.warnings): the compiler adapter's, and a skipped trace analysis -->
     <section id="adapterWarnings" class="mb-6 hidden pb-card pb-card--mid" role="status"></section>
 
     <!-- SLOT_SUMMARY: summary-cards-toned.html -->
@@ -913,7 +913,7 @@ function mountPlot(containerId, plot) {
         section.innerHTML = `
           <div class="flex flex-wrap items-center gap-3">
             <span class="pb-badge pb-badge--warn">Warning${warnings.length === 1 ? "" : "s"}</span>
-            <h2 style="font-size: var(--pb-font-size-h2); font-weight: var(--pb-font-weight-bold); color: var(--pb-text-inverse);">${escapeHtml(`The ${report.compiler ?? "tsc"} compiler adapter reported ${warnings.length === 1 ? "a problem" : `${warnings.length} problems`}`)}</h2>
+            <h2 style="font-size: var(--pb-font-size-h2); font-weight: var(--pb-font-weight-bold); color: var(--pb-text-inverse);">${escapeHtml(`This run reported ${warnings.length === 1 ? "a problem" : `${warnings.length} problems`}`)}</h2>
           </div>
           <ul class="mt-3 list-disc pl-5 text-sm leading-6" style="color: var(--pb-text-inverse);">${warnings.map(warning => `<li>${escapeHtml(warning)}</li>`).join("")}</ul>
         `;

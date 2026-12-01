@@ -44,6 +44,14 @@ Or run it once without installing: `npx @push-based/tsc-diagnostics diagnostics 
 
 The tool uses the TypeScript version installed in the analyzed project. The command also works under its previous name, `ts-diagnostics`.
 
+To analyze traces (`--trace`), also install the optional peer dependency [`@typescript/analyze-trace`](https://www.npmjs.com/package/@typescript/analyze-trace):
+
+```bash
+npm install --save-dev @typescript/analyze-trace
+```
+
+Without it, `--trace` still writes the trace but skips the analysis with a warning, unless you pass `--allow-npx` (see [Trace analysis](#trace-analysis)).
+
 ### TypeScript versions
 
 | TypeScript | `diagnostics` | `fix-tsconfig`, `list`, `diagnostics --fix` |
@@ -111,8 +119,10 @@ npx tsc-diagnostics diagnostics <target-root...> [options] [-- <extra compiler a
 | `-f, --reportFormat <format>` | Report format: `html` (default: `html`) |
 | `--typescript <path>` | Path to the TypeScript package or tsc entrypoint |
 | `--compiler <name\|module>` | Compiler [adapter](#adapters) to run (default: `tsc`, built in). A name is looked up as the package `@push-based/tsc-diagnostics-<name>`, then as a package `<name>`, then as a path; see [How `--compiler` finds an adapter](#how---compiler-finds-an-adapter). The adapter can add its own options. |
-| `--trace` | Generate a TypeScript trace and run analyze-trace on it |
+| `--trace` | Generate a TypeScript trace and run analyze-trace on it (see [Trace analysis](#trace-analysis)) |
 | `--analyze-trace` | Run analyze-trace. `--trace` turns this on already. |
+| `--no-analyze-trace` | With `--trace`: write the trace, but do not run analyze-trace |
+| `--allow-npx` | When `@typescript/analyze-trace` is not installed, download and run it with `npx --yes @typescript/analyze-trace`. Without this flag the analysis is skipped with a warning. |
 | `-o, --output-base <path>` | Parent directory for generated output (overrides `TSD_OUTPUT` env var) |
 | `--output-dir <path>` | Write the run folder directly into `<path>`: `<path>/<timestamp>/`, without a `ts-diagnostics/` folder. Overrides `TSD_OUTPUT`; cannot be combined with `-o`. |
 | `--node-options <flags>` | Node.js flags for the compiler process, for example `"--max-old-space-size=8192"` or `"--cpu-prof --cpu-prof-dir=./profiles"`. Split on whitespace (no shell) and recorded in `command` in the JSON. |
@@ -168,6 +178,18 @@ A project fails when tsc exits with a non-zero code, for example because of comp
 When tsc exits with a non-zero code, the HTML report opens with a notice showing the exit code, the number of compile errors and the first error lines. The timings in that report come from a failed compile.
 
 With `--trace`, the CLI writes the trace and the analyzer output to the run folder. It also embeds the analyzer results in the JSON report, as `traceAnalysis`, and in the HTML report.
+
+#### Trace analysis
+
+`--trace` runs [`@typescript/analyze-trace`](https://github.com/microsoft/typescript-analyze-trace) on the trace. It is an optional peer dependency, looked up from the target root first and then from the current directory:
+
+- **Installed:** its `analyze-trace` script runs with the same Node.js executable as the CLI. Nothing is downloaded. `traceAnalysis.command` in the JSON records the exact command.
+- **Not installed, without `--allow-npx`:** the trace is written, the analysis is skipped, and a warning naming the install command is printed and stored in `warnings` in the JSON (and shown at the top of the HTML report). No `<name>-trace-analysis.txt` is written. The run's exit code still follows the compile.
+- **Not installed, with `--allow-npx`:** `npx --yes @typescript/analyze-trace .` runs in the run folder, which downloads the package at run time. This needs network access to the npm registry. On Windows, `npx` is started through the system shell (`cmd.exe`) with that fixed command line.
+
+analyze-trace exits with 0 when it found hot spots and with 1 when it found none ("Found nothing in 1 project(s)"); both are normal. Any other result prints a warning, and the compile result is kept.
+
+Up to version 1.0.0, `--trace` always downloaded the analyzer with `npx`.
 
 ---
 
@@ -384,7 +406,7 @@ Only tsc's statistics (`Label:   value` lines with a count, time, memory or perc
 
 Each metric has three fields. `raw` is the string tsc printed, `value` is the parsed number, and `unit` is one of `count`, `seconds`, `milliseconds`, `KiB`, `MiB`, `bytes` or `percent`.
 
-`compiler` is the name of the [adapter](#adapters) that ran. `warnings` is present only when the adapter reported warnings; they are also printed and shown at the top of the HTML report.
+`compiler` is the name of the [adapter](#adapters) that ran. `warnings` is present only when the adapter reported warnings or the trace analysis was skipped because `@typescript/analyze-trace` is not installed; they are also printed and shown at the top of the HTML report.
 
 Reports written before compiler adapters have `"schemaVersion": 1` and no `compiler`. `aggregate` and `compare` read both versions and treat a missing `compiler` as `tsc`. They skip files with any other `schemaVersion` with a warning.
 
@@ -731,7 +753,7 @@ if (result.exitCode !== 0) {
 }
 ```
 
-The options match the command's flags: `targetRoot` (required), `mode`, `project`, `name`, `note`, `typescriptPath`, `trace`, `analyzeTrace` (default: the value of `trace`), `outputBase`, `outputDir`, `nodeOptions`, `build`, `pretty`, `fix`, `reportFormat` (`"html"` by default, `null` for JSON only), `extraArgs`, `compiler` (a name, a path, or a `CompilerAdapter` object) and `adapterOptions`. With `quiet: true` nothing is printed and the compiler's output is not copied to the console; only a failing adapter `teardown` is still reported on stderr. Unlike the CLI, `runDiagnostics` does not read `TSD_OUTPUT`.
+The options match the command's flags: `targetRoot` (required), `mode`, `project`, `name`, `note`, `typescriptPath`, `trace`, `analyzeTrace` (default: the value of `trace`), `allowNpx` (`--allow-npx`), `outputBase`, `outputDir`, `nodeOptions`, `build`, `pretty`, `fix`, `reportFormat` (`"html"` by default, `null` for JSON only), `extraArgs`, `compiler` (a name, a path, or a `CompilerAdapter` object) and `adapterOptions`. With `quiet: true` nothing is printed and the compiler's output is not copied to the console; only a failing adapter `teardown` is still reported on stderr. Unlike the CLI, `runDiagnostics` does not read `TSD_OUTPUT`.
 
 It resolves with `{ result, files: { outputDir, json, html?, traceAnalysis? } }` when the compiler ran, also when the compile failed: check `result.exitCode`. It rejects when the run cannot happen, for example with invalid options or a compiler that cannot be found.
 

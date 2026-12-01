@@ -27,6 +27,8 @@ exports.CORE_OPTION_NAMES = [
     "typescript",
     "trace",
     "analyze-trace",
+    "no-analyze-trace",
+    "allow-npx",
     "output-base",
     "output-dir",
     "node-options",
