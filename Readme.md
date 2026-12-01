@@ -97,7 +97,7 @@ Commands:
 Run TypeScript compiler diagnostics on one or more projects. Pass project folders, glob patterns, or both.
 
 ```bash
-npx tsc-diagnostics diagnostics <target-root...> [options] [-- <extra tsc args>]
+npx tsc-diagnostics diagnostics <target-root...> [options] [-- <extra compiler args>]
 ```
 
 #### Options
@@ -105,11 +105,12 @@ npx tsc-diagnostics diagnostics <target-root...> [options] [-- <extra tsc args>]
 | Option | Description |
 |--------|-------------|
 | `-m, --mode <mode>` | Diagnostics mode: `diagnostics` or `extendedDiagnostics` (default: `diagnostics`) |
-| `-p, --project <path>` | Path to `tsconfig.json`: an absolute path, or a path relative to the target root. Passed to tsc unchanged, with the target root as working directory. |
+| `-p, --project <path>` | Path to `tsconfig.json`: an absolute path, or a path relative to the target root. Passed to tsc unchanged, with the target root as working directory. A relative path that does not exist in the target root but does exist from the current directory is taken from the current directory and passed as an absolute path, so a path relative to a workspace root also works. |
 | `-n, --name <name>` | Report name, used for `targetName` in the JSON and for the file names (default: the target root's folder name). Must not contain `/` or `\`. Only allowed with exactly one target root. |
 | `--note <text>` | Free-text label stored as `note` in the JSON report. Shown in the detail report and by [`compare`](#compare). |
 | `-f, --reportFormat <format>` | Report format: `html` (default: `html`) |
 | `--typescript <path>` | Path to the TypeScript package or tsc entrypoint |
+| `--compiler <name\|module>` | Compiler [adapter](#adapters) to run (default: `tsc`, built in). A name is looked up as the package `@push-based/tsc-diagnostics-<name>`, then as a package `<name>`, then as a path; see [How `--compiler` finds an adapter](#how---compiler-finds-an-adapter). The adapter can add its own options. |
 | `--trace` | Generate a TypeScript trace and run analyze-trace on it |
 | `--analyze-trace` | Run analyze-trace. `--trace` turns this on already. |
 | `-o, --output-base <path>` | Parent directory for generated output (overrides `TSD_OUTPUT` env var) |
@@ -336,7 +337,8 @@ Each JSON file contains a `DiagnosticsResult` object:
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
+  "compiler": "tsc",
   "mode": "diagnostics",
   "targetRoot": "/absolute/path/to/project",
   "targetName": "project-name",
@@ -381,6 +383,10 @@ Any other statistic tsc prints, such as the cache sizes in `extendedDiagnostics`
 Only tsc's statistics (`Label:   value` lines with a count, time, memory or percentage) become metrics. Compile errors such as `src/index.ts(1,14): error TS2322: …` and other compiler output stay in `stdout` only.
 
 Each metric has three fields. `raw` is the string tsc printed, `value` is the parsed number, and `unit` is one of `count`, `seconds`, `milliseconds`, `KiB`, `MiB`, `bytes` or `percent`.
+
+`compiler` is the name of the [adapter](#adapters) that ran. `warnings` is present only when the adapter reported warnings; they are also printed and shown at the top of the HTML report.
+
+Reports written before compiler adapters have `"schemaVersion": 1` and no `compiler`. `aggregate` and `compare` read both versions and treat a missing `compiler` as `tsc`. They skip files with any other `schemaVersion` with a warning.
 
 ## Exit behavior
 
@@ -571,9 +577,165 @@ tsc --generateCpuProfile profile.cpuprofile
 
 Open `profile.cpuprofile` in the Performance tab of Chrome DevTools to see which compiler functions take the most CPU time.
 
+## Adapters
+
+An adapter plugs a compiler into `tsc-diagnostics`. The built-in adapter, `tsc`, runs the TypeScript compiler. Other compilers come from packages or local files and are chosen with `--compiler`. Everything after the compile (metrics, reports, `aggregate`, `compare`) works the same for every adapter.
+
+### Two modes
+
+- **Mode A: core runs the compiler.** The adapter returns the path of a Node.js script from `resolveCli`, and optionally changes the arguments in `buildArgs`. Core runs `node [--node-options] <cli> <args>` in the target root, copies its output to the console and records the command. This suits compilers with a `tsc`-compatible command line.
+- **Mode B: the adapter runs the compile.** The adapter implements `run` and returns the output. `ctx.spawnNode(script, args)` runs a Node.js script the same way core does in Mode A, so most adapters only have to ship a small runner script.
+
+An adapter implements either `resolveCli` (Mode A) or `run` (Mode B). An adapter with both, or with neither, is rejected when it is loaded.
+
+### Interface
+
+The types are exported from the package (`import type { CompilerAdapter } from "@push-based/tsc-diagnostics"`).
+
+```ts
+interface CompilerAdapter {
+  name: string;                 // stored as `compiler` in the report
+  supportsBuild: boolean;       // false: --build is rejected before anything runs
+  supportsTrace: boolean;       // false: --trace is rejected before anything runs
+  options?: AdapterOptionSpec[];
+  // Mode A
+  resolveCli?(ctx: CompilerContext): string;
+  buildArgs?(ctx: CompilerContext, baseArgs: string[]): string[];
+  // Mode B
+  run?(ctx: CompilerContext): Promise<CompilerRunOutput>;
+  setup?(ctx: CompilerContext): Promise<void>;
+  teardown?(ctx: CompilerContext): Promise<void>;
+  validate?(ctx: CompilerContext, result: CompilerRunOutput): string[];
+  nxExternalDependencies?: string[]; // packages whose version affects the result
+}
+
+interface AdapterOptionSpec {
+  name: string;                 // "no-emit" adds the flag --no-emit
+  type: "boolean" | "string";
+  description: string;
+}
+
+interface CompilerContext {
+  targetRoot: string;           // absolute; the compiler's working directory
+  project?: string;             // absolute tsconfig path, when -p was given
+  mode: "diagnostics" | "extendedDiagnostics";
+  build: boolean;
+  pretty: boolean;
+  tracePath?: string;           // directory for trace files, with --trace
+  outputDir: string;            // this run's report folder
+  extraArgs: string[];          // everything after `--`
+  adapterOptions: Record<string, string | boolean>;
+  nodeOptions: string[];        // from --node-options
+  typescriptPath?: string;      // from --typescript, as given
+  quiet: boolean;               // the caller asked for no console output
+  spawnNode(script: string, args: string[]): Promise<CompilerRunOutput>;
+}
+
+interface CompilerRunOutput {
+  command: string[];
+  exitCode: number | null;
+  signal: NodeJS.Signals | null;
+  stdout: string;
+  stderr: string;
+}
+```
+
+- **One context per run.** Core passes the same `ctx` object to every method in a run, so an adapter can keep per-run state in a `WeakMap` keyed by it.
+- **Call order:** `resolveCli` (Mode A) → `--fix` → `setup` → compile (`buildArgs` and the spawn, or `run`) → metrics → `validate` → trace analysis → reports → `teardown`. `resolveCli` comes first, so a compiler that cannot be found stops the run before `--fix` changes any tsconfig.
+- **`teardown` always runs** once the run has started, also when `resolveCli`, `setup` or the compile throws. An error from `teardown` is printed as a warning and does not replace the run's own result or error.
+- **`baseArgs`** are the arguments `tsc` would get: `--project <path>` or `--build [<path>]`, `--diagnostics` or `--extendedDiagnostics`, `--pretty <bool>`, `--generateTrace <dir>` with `--trace`, then the extra arguments. The `-p` value in them is the path as the user gave it (or the absolute path, when it was found from the current directory and not in the target root); `ctx.project` is the absolute path.
+- **Adapter options.** Each declared option becomes a flag of `diagnostics`; a flag that neither core nor the active adapter declares is still an error. Values are in `ctx.adapterOptions` under the declared `name` (`"no-emit"`, not `noEmit`). Boolean options are always present (`false` unless given); string options only when given. An option may not reuse a name `diagnostics` already has (`mode`, `project`, `trace`, `compiler`, …).
+- **A failing compile is not an error.** Return a non-zero `exitCode`; the reports are written and the CLI exits with that code. Throw only when the compile could not run at all.
+
+### Statistics contract
+
+Core reads metrics from `stdout` and `stderr` of every adapter with the same parser. The compiler has to print its statistics the way `tsc --diagnostics` does:
+
+```
+Files:                         412
+Lines of TypeScript:         9,876
+Memory used:               183456K
+Check time:                  1.23s
+Emit time:                    12ms
+Cache hit rate:                45%
+```
+
+- One statistic per line: the label starts in the first column with a letter, then `:`, at least one space, and the value.
+- Values are counts (`1234` or `1,234`), seconds (`1.23s`), milliseconds (`12ms`), memory (`123K`, `45M`, also `KB`/`KiB`/`MB`/`MiB`) or percentages (`45%`).
+- The label becomes the metric key in camelCase (`Check time` → `checkTime`). Use tsc's labels (`Files`, `Lines`, `Identifiers`, `Symbols`, `Types`, `Instantiations`, `Memory used`, `Parse time`, `Bind time`, `Check time`, `Emit time`, `Total time`, …) so the HTML report and `compare` recognise them.
+- Lines that do not match, such as compile errors, are ignored.
+
+When an adapter cannot capture statistics, `validate` should say so: its warnings are printed and stored in the report.
+
+### How `--compiler` finds an adapter
+
+`--compiler tsc` (the default) is built in. For any other value, `tsc-diagnostics` tries, resolving from the current working directory:
+
+1. the package `@push-based/tsc-diagnostics-<value>`,
+2. the package `<value>`,
+3. the file `<value>`, relative to the current working directory or absolute.
+
+Steps 1 and 2 are skipped for values that start with `.` or are absolute paths, and step 1 is skipped for scoped package names. The module is loaded with `import()`, so ES modules and CommonJS modules both work. It must export the adapter as `default` or as `adapter`. When nothing is found, the error lists every candidate that was tried. With several target roots, the adapter is loaded once.
+
+### Example adapter
+
+A Mode B adapter in a single file, `./tools/my-compiler-adapter.mjs`. Its runner script prints the statistics in the format above.
+
+```js
+import { fileURLToPath } from "node:url";
+
+const runner = fileURLToPath(new URL("./my-compiler-runner.mjs", import.meta.url));
+
+export default {
+  name: "my-compiler",
+  supportsBuild: false,
+  supportsTrace: false,
+  options: [{ name: "strict-templates", type: "boolean", description: "Check templates strictly." }],
+  run(ctx) {
+    const args = [ctx.project ?? "tsconfig.json", ctx.mode];
+    if (ctx.adapterOptions["strict-templates"]) args.push("--strict-templates");
+    return ctx.spawnNode(runner, args);
+  },
+  validate(ctx, output) {
+    return /^Check time:/m.test(output.stdout) ? [] : ["my-compiler printed no statistics"];
+  },
+};
+```
+
+```bash
+npx tsc-diagnostics diagnostics ./packages/app --compiler ./tools/my-compiler-adapter.mjs --strict-templates
+```
+
 ## Programmatic API
 
-Besides the CLI, the package exports the report types and helpers that turn a report into a list of issues worth investigating. Importing it has no side effects.
+Besides the CLI, the package exports `runDiagnostics`, the [adapter](#adapters) types, `parseDiagnostics`, the report types, and helpers that turn a report into a list of issues worth investigating. Importing it has no side effects.
+
+### `runDiagnostics(options)`
+
+Runs one project like the `diagnostics` command and writes the same reports. It never calls `process.exit` and never reads `process.argv`.
+
+```ts
+import { runDiagnostics } from "@push-based/tsc-diagnostics";
+
+const { result, files } = await runDiagnostics({
+  targetRoot: "libs/ui",
+  project: "tsconfig.lib.json",
+  mode: "extendedDiagnostics",
+  name: "ui-lib",
+  outputDir: "dist/tsc-diagnostics/libs/ui",
+  quiet: true,
+});
+
+if (result.exitCode !== 0) {
+  console.error(`Compile failed; report at ${files.html}`);
+}
+```
+
+The options match the command's flags: `targetRoot` (required), `mode`, `project`, `name`, `note`, `typescriptPath`, `trace`, `analyzeTrace` (default: the value of `trace`), `outputBase`, `outputDir`, `nodeOptions`, `build`, `pretty`, `fix`, `reportFormat` (`"html"` by default, `null` for JSON only), `extraArgs`, `compiler` (a name, a path, or a `CompilerAdapter` object) and `adapterOptions`. With `quiet: true` nothing is printed and the compiler's output is not copied to the console; only a failing adapter `teardown` is still reported on stderr. Unlike the CLI, `runDiagnostics` does not read `TSD_OUTPUT`.
+
+It resolves with `{ result, files: { outputDir, json, html?, traceAnalysis? } }` when the compiler ran, also when the compile failed: check `result.exitCode`. It rejects when the run cannot happen, for example with invalid options or a compiler that cannot be found.
+
+### Report helpers
 
 ```ts
 import { readFileSync } from "node:fs";

@@ -1,5 +1,5 @@
 // Tests for the `diagnostics` flags -n/--name, --note, --output-dir,
-// --node-options, absolute -p, and unique run folders.
+// --node-options, absolute and current-directory-relative -p, and unique run folders.
 const { after, describe, test } = require("node:test");
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
@@ -26,6 +26,13 @@ ws.write("packages/app-a/tsconfig.custom.json", JSON.stringify({
 ws.write("shared/tsconfig.app-a.json", JSON.stringify({
     compilerOptions: { strict: true, noEmit: true, skipLibCheck: true },
     files: ["../packages/app-a/src/index.ts"],
+}));
+// The same relative path in the target root (valid) and in the workspace root (broken).
+ws.write("packages/app-a/tsconfig.both.json", JSON.stringify({
+    extends: "./tsconfig.json",
+}));
+ws.write("tsconfig.both.json", JSON.stringify({
+    files: ["does-not-exist.ts"],
 }));
 
 const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
@@ -405,6 +412,46 @@ describe("diagnostics with an absolute -p", () => {
             projectLabel({ targetRoot: "/repo/libs/ui", project: "/repo/tsconfig.base.json" }),
             "../../tsconfig.base.json",
         );
+    });
+});
+
+describe("diagnostics with a -p relative to the current directory", () => {
+    const realRoot = fs.realpathSync(ws.root);
+    const outsideProject = path.join(realRoot, "shared", "tsconfig.app-a.json");
+
+    test("is used when the target root has no such file", () => {
+        const outputDir = freshOutputDir("cwd-relative-p");
+        // The workspace root is the current directory of the run.
+        const result = diagnostics("packages/app-a", "-p", "shared/tsconfig.app-a.json", "--output-dir", outputDir);
+        assert.equal(result.status, 0, result.output);
+        assert.match(result.stdout, /Project: .*tsconfig\.app-a\.json \(not found in the target root, taken from the current directory\)/);
+        const report = readJson(onlyReport(outputDir, "app-a-ts-diagnostics.json"));
+        assert.equal(report.exitCode, 0);
+        // Absolute, and the same file (the temp folder can have two spellings:
+        // /var and /private/var on macOS, short and long names on Windows).
+        assert.ok(path.isAbsolute(report.project), report.project);
+        assert.equal(fs.realpathSync(report.project), outsideProject);
+        assert.ok(report.command.includes(report.project));
+        assert.ok(report.metrics.files.value > 0);
+    });
+
+    test("the target root wins when both have the file", () => {
+        const outputDir = freshOutputDir("both-relative-p");
+        const result = diagnostics("packages/app-a", "-p", "tsconfig.both.json", "--output-dir", outputDir);
+        assert.equal(result.status, 0, result.output);
+        assert.doesNotMatch(result.stdout, /taken from the current directory/);
+        const report = readJson(onlyReport(outputDir, "app-a-ts-diagnostics.json"));
+        assert.equal(report.project, "tsconfig.both.json");
+        assert.ok(report.command.includes("tsconfig.both.json"));
+    });
+
+    test("a path found in neither place is passed on as given", () => {
+        const outputDir = freshOutputDir("missing-relative-p");
+        const result = diagnostics("packages/app-a", "-p", "nowhere/tsconfig.json", "--output-dir", outputDir);
+        assert.notEqual(result.status, 0);
+        const report = readJson(onlyReport(outputDir, "app-a-ts-diagnostics.json"));
+        assert.equal(report.project, "nowhere/tsconfig.json");
+        assert.ok(report.command.includes("nowhere/tsconfig.json"));
     });
 });
 

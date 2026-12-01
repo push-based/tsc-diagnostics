@@ -4883,6 +4883,7 @@ function renderDetailReport(report) {
   const metadata = [
     ["Target", report.targetName],
     ["Mode", report.mode],
+    ["Compiler", report.compiler ?? "tsc"],
     ["Exit code", String(report.exitCode)],
     ["Generated", generated.toLocaleString()],
     ["Working directory", report.cwd],

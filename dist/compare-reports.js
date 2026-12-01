@@ -8,6 +8,7 @@ exports.runCompareCli = runCompareCli;
 const promises_1 = require("node:fs/promises");
 const node_path_1 = require("node:path");
 const node_process_1 = __importDefault(require("node:process"));
+const diagnostic_types_1 = require("./diagnostic.types");
 const serialize_for_script_1 = require("./serialize-for-script");
 const theme_splice_1 = require("./theme-splice");
 function printUsage() {
@@ -107,7 +108,12 @@ async function loadReport(file) {
             typeof parsed === "object" &&
             "schemaVersion" in parsed &&
             "metrics" in parsed) {
-            return parsed;
+            if ((0, diagnostic_types_1.isSupportedSchemaVersion)(parsed.schemaVersion)) {
+                return parsed;
+            }
+            console.warn(`Skipping ${file}: report schemaVersion ${JSON.stringify(parsed.schemaVersion)} ` +
+                `is not supported (supported: ${diagnostic_types_1.SUPPORTED_SCHEMA_VERSIONS.join(", ")}).`);
+            return null;
         }
         console.warn(`Skipping invalid report: ${file}`);
     }

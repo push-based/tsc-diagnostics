@@ -14,4 +14,20 @@ var __exportStar = (this && this.__exportStar) || function(m, exports) {
     for (var p in m) if (p !== "default" && !Object.prototype.hasOwnProperty.call(exports, p)) __createBinding(exports, m, p);
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.parseDiagnostics = exports.runDiagnostics = void 0;
+/**
+ * Programmatic API of @push-based/tsc-diagnostics.
+ *
+ * Importing this module has no side effects — the command-line interface
+ * lives in `./cli` (the `tsc-diagnostics` bin).
+ *
+ * Exposes `runDiagnostics` (the `diagnostics` command as a function), the
+ * compiler adapter interface, the shape of the JSON reports the CLI writes,
+ * plus helpers that read those reports and return "issue ideas" worth
+ * investigating.
+ */
+var run_diagnostics_1 = require("./run-diagnostics");
+Object.defineProperty(exports, "runDiagnostics", { enumerable: true, get: function () { return run_diagnostics_1.runDiagnostics; } });
+var parse_diagnostics_1 = require("./parse-diagnostics");
+Object.defineProperty(exports, "parseDiagnostics", { enumerable: true, get: function () { return parse_diagnostics_1.parseDiagnostics; } });
 __exportStar(require("./utils"), exports);
