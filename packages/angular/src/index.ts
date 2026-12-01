@@ -18,6 +18,9 @@ import { fileURLToPath } from "node:url";
 
 import type { RunnerArguments } from "./runner-arguments.js";
 
+export { dump, dumpPreloadPath, DUMP_FILE_NAME, nodeOptionsWithPreload } from "./dump.js";
+export type { DumpedConfig, DumpOptions, DumpResult } from "./dump.js";
+
 /** Prefix of the temporary emit folders in `os.tmpdir()`. */
 export const EMIT_DIR_PREFIX = "tsd-ngc-";
 

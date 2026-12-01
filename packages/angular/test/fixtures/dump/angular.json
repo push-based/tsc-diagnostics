@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "cli": {
+    "cache": {
+      "enabled": false
+    },
+    "analytics": false
+  },
+  "newProjectRoot": ".",
+  "projects": {
+    "app": {
+      "projectType": "application",
+      "root": "app",
+      "sourceRoot": "app/src",
+      "architect": {
+        "build": {
+          "builder": "@angular/build:application",
+          "options": {
+            "browser": "app/src/main.ts",
+            "tsConfig": "app/tsconfig.app.json",
+            "outputPath": "out/app",
+            "index": false,
+            "aot": true,
+            "optimization": false,
+            "sourceMap": false
+          }
+        }
+      }
+    }
+  }
+}

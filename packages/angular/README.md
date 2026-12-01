@@ -30,6 +30,23 @@ npx tsc-diagnostics diagnostics ./projects/my-lib -p tsconfig.lib.json --compile
 
 See the [Angular section](https://github.com/push-based/tsc-diagnostics#angular) of the main README for what is measured and how.
 
+## Dump what a build compiles
+
+ng-packagr, `@angular/build` and Nx change compiler options and root files in memory, so the tsconfig on disk is not what a library or application build compiles. `dump` runs your build with a preload that writes the final options and root files of every Angular compilation to a `tsconfig.diagnose.json`, which the adapter can then diagnose:
+
+```bash
+npx tsc-diagnostics-angular dump --out-dir dist/tsconfig-dumps -- npx ng-packagr -p projects/my-lib/ng-package.json
+npx tsc-diagnostics diagnostics projects/my-lib --compiler angular -p dist/tsconfig-dumps/projects/my-lib/src/tsconfig.diagnose.json
+```
+
+- One file per compilation (one per library entry point), at `<out-dir>/<folder relative to the current directory>/tsconfig.diagnose.json`. Fields: `_entryPoint`, `_tsconfig`, `_generatedAt`, `_dumpedBy`, `compilerOptions`, `angularCompilerOptions`, `files`.
+- `--json` prints the list of dumps as JSON on stdout; the build's stdout then goes to stderr.
+- The build command runs without a shell. The exit code is the build's; a successful build that dumped nothing fails the command (usual causes: a build cache, or no `@angular/compiler-cli` resolvable from the current directory).
+- The preload alone: set `TSD_DUMP_DIR=<out-dir>` and add `--require <path>` to `NODE_OPTIONS`, with the path from `node -p "require.resolve('@push-based/tsc-diagnostics-angular/dump-preload')"`.
+- From code: `dump({ outDir, command, cwd, env })` returns `{ exitCode, files, warnings }`.
+
+A dump does not capture the builder's compiler host, stylesheet processing or incremental state: the timings come from the adapter compiling the dump, not from the build. Details and the dump format: [Angular section](https://github.com/push-based/tsc-diagnostics#diagnosing-what-a-build-compiles-tsc-diagnostics-angular-dump) of the main README.
+
 ## License
 
 MIT

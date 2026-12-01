@@ -185,6 +185,8 @@ jobs:
             "devDependencies.@angular/compiler-cli=^${{ matrix.angular }}.0.0" \
             "devDependencies.@angular/compiler=^${{ matrix.angular }}.0.0" \
             "devDependencies.@angular/core=^${{ matrix.angular }}.0.0" \
+            "devDependencies.@angular/build=^${{ matrix.angular }}.0.0" \
+            "devDependencies.ng-packagr=^${{ matrix.angular }}.0.0" \
             "devDependencies.typescript=${{ matrix.typescript }}"
           rm package-lock.json
           npm install --no-audit --no-fund
@@ -210,6 +212,15 @@ jobs:
             if (angular.split(".")[0] !== process.env.EXPECTED_ANGULAR || !typescript.startsWith(wantTs + ".")) {
               console.error(`::error::expected compiler-cli ${process.env.EXPECTED_ANGULAR} with TypeScript ${wantTs}`);
               process.exit(1);
+            }
+            // The builders of the dump tests.
+            for (const builder of ["ng-packagr", "@angular/build"]) {
+              const version = fromFixture(builder + "/package.json").version;
+              console.log(builder, version);
+              if (version.split(".")[0] !== process.env.EXPECTED_ANGULAR) {
+                console.error(`::error::expected ${builder} ${process.env.EXPECTED_ANGULAR}`);
+                process.exit(1);
+              }
             }
           '
 
