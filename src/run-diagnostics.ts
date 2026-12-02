@@ -592,6 +592,7 @@ export async function runDiagnostics(
             mode,
             targetRoot,
             targetName,
+            nameSource: runOptions.name !== undefined ? "option" : "folder",
             ...(project && project !== 'tsconfig.lib.json' ? { project } : {}),
             ...(runOptions.note !== undefined ? { note: runOptions.note } : {}),
             generatedAt:

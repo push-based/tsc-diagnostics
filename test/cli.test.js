@@ -526,6 +526,45 @@ describe("aggregate command", () => {
         assert.doesNotMatch(result.stdout, /\.\.\//);
     });
 
+    test("a --name equal to the folder name is still the row label", () => {
+        const at = (folder) => path.join(fs.realpathSync(workspace), "same-name", folder);
+        const outside = (name) => path.join(workspace, "dist", "configs", name, "tsconfig.diagnose.json");
+        const day = (n) => `2026-01-0${n}T10:00:00.000Z`;
+        const dir = "same-name";
+        // `-n main-app` on packages/main-app, with the tsconfig stored elsewhere.
+        writeReport(`${dir}/1`, { schemaVersion: 2, targetRoot: at("main-app"), nameSource: "option", project: outside("main-app"), generatedAt: day(1), files: 1, seconds: 1 });
+        // No --name: the folder name plus -p, as before.
+        writeReport(`${dir}/2`, { schemaVersion: 2, targetRoot: at("plain"), nameSource: "folder", project: "tsconfig.lib.json", generatedAt: day(2), files: 2, seconds: 2 });
+        // A report without nameSource whose name is the folder name: read as "no --name".
+        writeReport(`${dir}/3`, { targetRoot: at("older"), project: "tsconfig.lib.json", generatedAt: day(3), files: 3, seconds: 3 });
+
+        const { result, aggregated, html } = aggregate(dir);
+        assert.equal(result.status, 0, result.output);
+        const labels = ["main-app", "older/tsconfig.lib.json", "plain/tsconfig.lib.json"];
+        assert.deepEqual(htmlReportLabels(html, aggregated.reports), labels);
+        const rows = result.stdout.split(/\r?\n/).filter((line) => line.startsWith("│") && /\d/.test(line));
+        assert.deepEqual(rows.map((row) => row.split("│")[2].trim().replace(/^'|'$/g, "")), labels);
+        assert.doesNotMatch(result.stdout, /\.\.\//);
+    });
+
+    test("reports record whether the name was given with --name", () => {
+        const readReport = (dir, name) => {
+            const [stamp] = fs.readdirSync(path.join(workspace, dir));
+            return JSON.parse(fs.readFileSync(path.join(workspace, dir, stamp, `${name}-ts-diagnostics.json`), "utf8"));
+        };
+        // The name equals the folder name; only nameSource tells the two runs apart.
+        let result = diagnostics("packages/app-a", "-n", "app-a", "--output-dir", "name-source/given");
+        assert.equal(result.status, 0, result.output);
+        result = diagnostics("packages/app-a", "--output-dir", "name-source/default");
+        assert.equal(result.status, 0, result.output);
+
+        const given = readReport("name-source/given", "app-a");
+        const byDefault = readReport("name-source/default", "app-a");
+        assert.equal(given.targetName, byDefault.targetName);
+        assert.equal(given.nameSource, "option");
+        assert.equal(byDefault.nameSource, "folder");
+    });
+
     test("the HTML report labels same-named projects distinctly", () => {
         const template = fs.readFileSync(path.join(dist, "theme", "layouts", "list-layout.html"), "utf8");
         const labels = htmlReportLabels(template, [

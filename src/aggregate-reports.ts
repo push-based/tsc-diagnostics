@@ -239,10 +239,12 @@ function projectLabel(report: DiagnosticsResult): string {
 }
 
 /**
- * Whether the report was given a name with `--name`. Reports do not record
- * this, but without `--name` the name is the target root's folder name.
+ * Whether the report was given a name with `--name`. Reports say so in
+ * `nameSource`. Older reports do not; without `--name` their name is the
+ * target root's folder name, so any other name counts as given.
  */
 function hasExplicitName(report: DiagnosticsResult): boolean {
+    if (report.nameSource !== undefined) return report.nameSource === "option";
     const folder = (report.targetRoot ?? "").split(/[\\/]+/).filter(Boolean).pop();
     return Boolean(folder) && report.targetName !== folder;
 }
