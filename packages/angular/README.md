@@ -40,7 +40,7 @@ npx tsc-diagnostics diagnostics projects/my-lib --compiler angular -p dist/tscon
 ```
 
 - One file per compilation (one per library entry point), at `<out-dir>/<folder relative to the current directory>/tsconfig.diagnose.json`. Fields: `_entryPoint`, `_tsconfig`, `_generatedAt`, `_dumpedBy`, `compilerOptions`, `angularCompilerOptions`, `files`.
-- `--json` prints the list of dumps as JSON on stdout; the build's stdout then goes to stderr.
+- `--json` prints the list of dumps as JSON on stdout; the build's stdout then goes to stderr. `path` in the list is the dump's absolute path, ready to pass as `-p`. `entryPoint` is the package name for a library entry point and the tsconfig's path for an application; when a tool generates that tsconfig for each build, the path changes every time, so use the dump's folder as a key for an application.
 - The build command runs without a shell. The exit code is the build's; a successful build that dumped nothing fails the command (usual causes: a build cache, or no `@angular/compiler-cli` resolvable from the current directory).
 - The preload alone: set `TSD_DUMP_DIR=<out-dir>` and add `--require <path>` to `NODE_OPTIONS`, with the path from `node -p "require.resolve('@push-based/tsc-diagnostics-angular/dump-preload')"`.
 - From code: `dump({ outDir, command, cwd, env })` returns `{ exitCode, files, warnings }`.

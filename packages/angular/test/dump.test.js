@@ -94,6 +94,8 @@ describe("dump: ng-packagr library with a secondary entry point", () => {
             run.files.map((file) => file.entryPoint),
             ["@fixture/dump-lib", "@fixture/dump-lib/extra"],
         );
+        // The list has absolute paths, so each can be passed as -p from any folder.
+        assert.ok(run.files.every((file) => isAbsolute(file.path)), JSON.stringify(run.files.map((file) => file.path)));
         // <outDir>/<entry point rootDir relative to the cwd>/tsconfig.diagnose.json
         assert.deepEqual(
             run.files.map((file) => relative(run.outDir, file.path)),

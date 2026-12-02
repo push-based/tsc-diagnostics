@@ -188,7 +188,11 @@ With `--trace`, the CLI writes the trace and the analyzer output to the run fold
 - **Not installed, without `--allow-npx`:** the trace is written, the analysis is skipped, and a warning naming the install command is printed and stored in `warnings` in the JSON (and shown at the top of the HTML report). No `<name>-trace-analysis.txt` is written. The run's exit code still follows the compile.
 - **Not installed, with `--allow-npx`:** `npx --yes @typescript/analyze-trace .` runs in the run folder, which downloads the package at run time. This needs network access to the npm registry. On Windows, `npx` is started through the system shell (`cmd.exe`) with that fixed command line.
 
-analyze-trace exits with 0 when it found hot spots and with 1 when it found none ("Found nothing in 1 project(s)"); both are normal. Any other result prints a warning, and the compile result is kept.
+analyze-trace exits with 0 when it found hot spots and with 1 when it found none ("Found nothing in 1 project(s)"); both are normal. Any other result prints a warning, and the compile result is kept. In the JSON, `traceAnalysis.exitCode` is the analyzer's exit code as it was, and `traceAnalysis.status` says what it means: `"hot-spots"`, `"nothing-found"` or `"failed"`.
+
+When the compiler crashes, the trace stops in the middle, and an analysis of it would report "found nothing". A compiler counts as crashed when it was stopped by a signal or exited with a code above 128, as Node.js does when it runs out of memory. The analysis is then skipped with a warning that is stored in `warnings`, and the trace files stay in the run folder. A compile that fails with errors writes a complete trace and is analyzed as usual.
+
+Writing a trace makes the compiler use more memory than a plain compile. For a large project, raise the limit with `--node-options "--max-old-space-size=<MiB>"`, or run it without `--trace`.
 
 Up to version 1.0.0, `--trace` always downloaded the analyzer with `npx`.
 
@@ -626,7 +630,7 @@ Layout: one file per compilation, `<out-dir>/<folder relative to the current dir
 
 The command:
 
-- `--out-dir <dir>` (required) is the output root. `--json` prints the list of dumps as JSON on stdout (`path`, `entryPoint`, `tsconfig`, `files`, `programFiles`, …) and sends the build's own stdout to stderr.
+- `--out-dir <dir>` (required) is the output root. `--json` prints the list of dumps as JSON on stdout (`path`, `entryPoint`, `tsconfig`, `files`, `programFiles`, …) and sends the build's own stdout to stderr. `path` is the dump's absolute path. `entryPoint` is the library entry point's package name, or the path of the tsconfig the builder read; a tsconfig that a tool generates for each build has a new path every time, so identify an application's dump by its folder.
 - The build command after `--` runs without a shell, with your console attached. On Windows, run a tool's script with `node` (`node node_modules/ng-packagr/src/cli/main.js …`) rather than a `.cmd` shim such as `npx`.
 - The exit code is the build's. When the build succeeds but nothing was dumped, the command fails and names the usual causes: the build was served from a cache (for Nx, add `--skip-nx-cache`), or `@angular/compiler-cli` cannot be resolved from the current directory (run it from the workspace root).
 - The preload can be used without the command: set `TSD_DUMP_DIR` to the output root and add `--require <path>` to `NODE_OPTIONS`, with the path from `node -p "require.resolve('@push-based/tsc-diagnostics-angular/dump-preload')"`. `TSD_DUMP_ROOT` changes the folder the layout is relative to (default: each process's current directory).
@@ -663,6 +667,7 @@ Each JSON file contains a `DiagnosticsResult` object:
   "mode": "diagnostics",
   "targetRoot": "/absolute/path/to/project",
   "targetName": "project-name",
+  "nameSource": "folder",
   "project": "tsconfig.json",
   "note": "skipLibCheck on",
   "generatedAt": "2026-07-11T16:35:46.123Z",
@@ -705,7 +710,9 @@ Only tsc's statistics (`Label:   value` lines with a count, time, memory or perc
 
 Each metric has three fields. `raw` is the string tsc printed, `value` is the parsed number, and `unit` is one of `count`, `seconds`, `milliseconds`, `KiB`, `MiB`, `bytes` or `percent`.
 
-`compiler` is the name of the [adapter](#adapters) that ran. `warnings` is present only when the adapter reported warnings or the trace analysis was skipped because `@typescript/analyze-trace` is not installed; they are also printed and shown at the top of the HTML report.
+`nameSource` says where `targetName` comes from: `"option"` when it was given with `--name`, `"folder"` when it is the target root's folder name. `aggregate` labels a named report with its name alone.
+
+`compiler` is the name of the [adapter](#adapters) that ran. `warnings` is present only when the adapter reported warnings or the trace analysis was skipped (`@typescript/analyze-trace` is not installed, or the compiler crashed); they are also printed and shown at the top of the HTML report.
 
 Reports written before compiler adapters have `"schemaVersion": 1` and no `compiler`. `aggregate` and `compare` read both versions and treat a missing `compiler` as `tsc`. They skip files with any other `schemaVersion` with a warning.
 

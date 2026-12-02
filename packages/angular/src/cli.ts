@@ -16,7 +16,8 @@ Diagnose a dump with:
 Options:
   --out-dir <dir>  Output root for the dumps (required).
   --json           Print the list of dumps as JSON on stdout. The build's own
-                   stdout then goes to stderr.
+                   stdout then goes to stderr. "path" in the list is the
+                   dump's absolute path, ready to pass as -p.
   -h, --help       Show this help.
 
 The build command runs without a shell. Exit code: the build's, or 1 when the

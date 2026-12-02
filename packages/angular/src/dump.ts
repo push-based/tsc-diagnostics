@@ -17,7 +17,12 @@ export const DUMP_FILE_NAME = "tsconfig.diagnose.json";
 export interface DumpedConfig {
     /** Absolute path of the written file. */
     path: string;
-    /** The entry point's `flatModuleId` for libraries, else the tsconfig path. */
+    /**
+     * The entry point's `flatModuleId` for libraries, else the path of the
+     * tsconfig the builder read. That path can change from build to build
+     * (Nx generates one with a new id each time), so use the dump's folder
+     * as a stable key, not this field.
+     */
     entryPoint: string;
     /** The tsconfig the builder read, when it named one. */
     tsconfig?: string;
