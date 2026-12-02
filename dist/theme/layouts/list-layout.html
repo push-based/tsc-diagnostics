@@ -4823,6 +4823,13 @@ function renderDetailTimingChart(report) {
   document.getElementById("detailTimingPlot").replaceChildren(timingPlot);
 }
 
+// What the analyzer's exit code means, from traceAnalysis.status. analyze-trace
+// exits with 1 when it found no hot spots. Older reports have no status.
+function traceAnalysisStatusText(traceAnalysis) {
+  const text = { "hot-spots": "hot spots found", "nothing-found": "no hot spots found", "failed": "failed" }[traceAnalysis.status];
+  return text ? ` (${text})` : "";
+}
+
 function renderDetailReport(report) {
   const m = report.metrics;
   const traceAnalysis = report.traceAnalysis;
@@ -4917,7 +4924,7 @@ function renderDetailReport(report) {
   const traceSection = document.getElementById("detailTraceAnalysisSection");
   if (traceAnalysis) {
     traceSection.classList.remove("hidden");
-    document.getElementById("detailTraceAnalysisMeta").textContent = `Command: ${(traceAnalysis.command || []).join(" ")} | Exit: ${traceAnalysis.exitCode ?? "n/a"}${traceAnalysis.outputFile ? ` | Saved: ${traceAnalysis.outputFile}` : ""}`;
+    document.getElementById("detailTraceAnalysisMeta").textContent = `Command: ${(traceAnalysis.command || []).join(" ")} | Exit: ${traceAnalysis.exitCode ?? "n/a"}${traceAnalysisStatusText(traceAnalysis)}${traceAnalysis.outputFile ? ` | Saved: ${traceAnalysis.outputFile}` : ""}`;
     document.getElementById("detailTraceAnalysisOutput").textContent = traceAnalysis.error
       ? `Error: ${traceAnalysis.error}`
       : (traceAnalysis.output || "(No analyze-trace output)");
@@ -4967,9 +4974,11 @@ function projectLabel(report) {
   return label || project;
 }
 
-// Whether the report was given a name with --name. Reports do not record
-// this, but without --name the name is the target root's folder name.
+// Whether the report was given a name with --name. Reports say so in
+// nameSource. Older reports do not; without --name their name is the
+// target root's folder name, so any other name counts as given.
 function hasExplicitName(report) {
+  if (report.nameSource !== undefined) return report.nameSource === "option";
   const folder = String(report.targetRoot ?? "").split(/[\\/]+/).filter(Boolean).pop();
   return Boolean(folder) && report.targetName !== folder;
 }

@@ -19,6 +19,12 @@ export interface DiagnosticsResult {
     mode: DiagnosticMode;
     targetRoot: string;
     targetName: string;
+    /**
+     * Where `targetName` comes from: `--name` ("option") or the target
+     * root's folder name ("folder"). Missing in older reports: there a name
+     * that differs from the folder name is read as given with `--name`.
+     */
+    nameSource?: "option" | "folder";
     project?: string;
     /** Free-text label given with `--note`, e.g. the option a sweep changed. */
     note?: string;
@@ -41,6 +47,12 @@ export interface DiagnosticsResult {
         command: string[];
         exitCode: number | null;
         signal: NodeJS.Signals | null;
+        /**
+         * How the analysis ended. analyze-trace exits with 1 when it found no
+         * hot spots, so `exitCode` alone does not tell a failure from that.
+         * Missing in older reports.
+         */
+        status?: "hot-spots" | "nothing-found" | "failed";
         output: string;
         outputFile?: string;
         error?: string;

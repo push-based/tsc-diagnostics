@@ -8,6 +8,9 @@ exports.findLocalTraceAnalyzer = findLocalTraceAnalyzer;
 exports.resolveTraceAnalyzer = resolveTraceAnalyzer;
 exports.missingTraceAnalyzerWarning = missingTraceAnalyzerWarning;
 exports.traceAnalysisFoundNothing = traceAnalysisFoundNothing;
+exports.traceAnalysisStatus = traceAnalysisStatus;
+exports.compilerCrashed = compilerCrashed;
+exports.incompleteTraceWarning = incompleteTraceWarning;
 exports.runTraceAnalysis = runTraceAnalysis;
 const node_child_process_1 = require("node:child_process");
 const node_fs_1 = require("node:fs");
@@ -90,6 +93,26 @@ function missingTraceAnalyzerWarning() {
  */
 function traceAnalysisFoundNothing(result) {
     return result.exitCode === 1 && /^Found nothing in \d+ project/m.test(result.output);
+}
+/** The analyzer's exit code alone does not tell: 1 is "found nothing" for analyze-trace and a failure for npx. */
+function traceAnalysisStatus(result) {
+    if (traceAnalysisFoundNothing(result))
+        return "nothing-found";
+    return result.exitCode === 0 ? "hot-spots" : "failed";
+}
+/**
+ * Whether the compiler ended without finishing its trace: stopped by a
+ * signal, or with an exit code above 128. Shells report a signal as 128 plus
+ * its number, and Node.js on Windows exits with 134 when it aborts (when it
+ * runs out of memory, for example). A compile that fails with errors exits
+ * with a small code and still writes a complete trace.
+ */
+function compilerCrashed(output) {
+    return output.signal !== null || output.exitCode === null || output.exitCode > 128;
+}
+/** The warning for a run with `--trace` whose compiler crashed; `outcome` is e.g. "ngc was terminated by SIGABRT". */
+function incompleteTraceWarning(outcome) {
+    return `Trace analysis skipped: ${outcome}, so the trace is incomplete.`;
 }
 async function runTraceAnalysis(invocation, echo = true) {
     return new Promise((resolveAnalysis, rejectAnalysis) => {

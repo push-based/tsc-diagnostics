@@ -127,13 +127,17 @@ function spawnNodeScript(script, args, settings) {
  * "exited with code 2 (3 compile errors)".
  */
 function describeCompilerFailure(result) {
-    const outcome = result.exitCode === null
-        ? `was terminated by ${result.signal ?? "a signal"}`
-        : `exited with code ${result.exitCode}`;
+    const outcome = describeExit(result);
     const errorCount = (0, metric_utils_1.findCompileErrors)(result).length;
     return errorCount > 0
         ? `${outcome} (${errorCount} compile error${errorCount === 1 ? "" : "s"})`
         : outcome;
+}
+/** "exited with code 2", or "was terminated by SIGABRT". */
+function describeExit(result) {
+    return result.exitCode === null
+        ? `was terminated by ${result.signal ?? "a signal"}`
+        : `exited with code ${result.exitCode}`;
 }
 /** "TypeScript" for tsc (and reports without `compiler`), else the adapter's name. */
 function compilerLabel(result) {
@@ -350,7 +354,15 @@ async function runDiagnostics(runOptions) {
         for (const warning of warnings) {
             warn(`Warning: ${warning}`);
         }
-        const analyzer = analyzeTrace && tracePathForRun
+        // A compiler that crashed leaves a trace that stops in the middle.
+        // The analyzer would read it and report "found nothing".
+        const traceIncomplete = Boolean(analyzeTrace && tracePathForRun) && (0, trace_analysis_1.compilerCrashed)(output);
+        if (traceIncomplete) {
+            const warning = (0, trace_analysis_1.incompleteTraceWarning)(`${compilerLabel({ compiler: adapter.name })} ${describeExit(output)}`);
+            warn(`Warning: ${warning}`);
+            warnings.push(warning);
+        }
+        const analyzer = analyzeTrace && tracePathForRun && !traceIncomplete
             ? (0, trace_analysis_1.resolveTraceAnalyzer)({
                 tracePath: tracePathForRun,
                 cwd: targetRoot,
@@ -358,7 +370,7 @@ async function runDiagnostics(runOptions) {
                 allowNpx: runOptions.allowNpx ?? false,
             })
             : undefined;
-        if (analyzeTrace && tracePathForRun && !analyzer) {
+        if (analyzeTrace && tracePathForRun && !traceIncomplete && !analyzer) {
             const warning = (0, trace_analysis_1.missingTraceAnalyzerWarning)();
             warn(`Warning: ${warning}`);
             warnings.push(warning);
@@ -372,6 +384,7 @@ async function runDiagnostics(runOptions) {
             mode,
             targetRoot,
             targetName,
+            nameSource: runOptions.name !== undefined ? "option" : "folder",
             ...(project && project !== 'tsconfig.lib.json' ? { project } : {}),
             ...(runOptions.note !== undefined ? { note: runOptions.note } : {}),
             generatedAt: finishedAt.toISOString(),
@@ -401,15 +414,16 @@ async function runDiagnostics(runOptions) {
                     command: analysisResult.command,
                     exitCode: analysisResult.exitCode,
                     signal: analysisResult.signal,
+                    status: (0, trace_analysis_1.traceAnalysisStatus)(analysisResult),
                     output: analysisResult.output,
                     outputFile: analysisOutputPath,
                 };
                 traceAnalysisFile = analysisOutputPath;
                 log(`Trace analysis written to:\n${analysisOutputPath}`);
-                if ((0, trace_analysis_1.traceAnalysisFoundNothing)(analysisResult)) {
+                if (traceAnalysis.status === "nothing-found") {
                     log("analyze-trace found no hot spots.");
                 }
-                else if (analysisResult.exitCode !== 0) {
+                else if (traceAnalysis.status === "failed") {
                     warn(analysisResult.signal
                         ? `analyze-trace was stopped by ${analysisResult.signal}.`
                         : `analyze-trace exited with code ${String(analysisResult.exitCode)}.`);
@@ -421,6 +435,7 @@ async function runDiagnostics(runOptions) {
                     command: [...analyzer.command],
                     exitCode: null,
                     signal: null,
+                    status: "failed",
                     output: "",
                     error: error.message,
                 };

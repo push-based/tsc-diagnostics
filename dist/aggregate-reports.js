@@ -213,10 +213,13 @@ function projectLabel(report) {
     return (0, node_path_1.relative)(report.targetRoot, project).split(node_path_1.sep).join("/") || project;
 }
 /**
- * Whether the report was given a name with `--name`. Reports do not record
- * this, but without `--name` the name is the target root's folder name.
+ * Whether the report was given a name with `--name`. Reports say so in
+ * `nameSource`. Older reports do not; without `--name` their name is the
+ * target root's folder name, so any other name counts as given.
  */
 function hasExplicitName(report) {
+    if (report.nameSource !== undefined)
+        return report.nameSource === "option";
     const folder = (report.targetRoot ?? "").split(/[\\/]+/).filter(Boolean).pop();
     return Boolean(folder) && report.targetName !== folder;
 }
