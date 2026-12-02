@@ -98,6 +98,7 @@ describe("diagnostics --trace with @typescript/analyze-trace installed", () => {
         const binScript = fs.realpathSync(path.join(ws.root, "with-local", "node_modules", PACKAGE, "bin", "analyze-trace"));
         assert.deepEqual(report.traceAnalysis.command, [process.execPath, binScript, folder]);
         assert.equal(report.traceAnalysis.exitCode, 0);
+        assert.equal(report.traceAnalysis.status, "hot-spots");
         assert.equal(report.traceAnalysis.outputFile, analysisFile);
         assert.deepEqual(localCall(analysis).args, [folder]);
         assert.equal("warnings" in report, false);
@@ -125,12 +126,16 @@ describe("diagnostics --trace with @typescript/analyze-trace installed", () => {
     });
 
     test("finding nothing (exit code 1) is not reported as a failure", () => {
-        const { result, report, analysis } = traceRun("with-local/packages/app", [], {
+        const { result, folder, report, analysis } = traceRun("with-local/packages/app", [], {
             env: { FAKE_ANALYZE_TRACE_EXIT: "1" },
         });
         assert.equal(result.status, 0, result.output);
         assert.match(analysis, /Found nothing in 1 project\(s\)/);
+        // The exit code is kept as it was; status says what it means.
         assert.equal(report.traceAnalysis.exitCode, 1);
+        assert.equal(report.traceAnalysis.status, "nothing-found");
+        const page = renderReportPage(path.join(folder, "app-ts-diagnostics.html"));
+        assert.match(page("#traceAnalysisMeta").textContent, /\| Exit: 1 \(no hot spots found\) \|/);
         assert.match(result.stdout, /analyze-trace found no hot spots\./);
         assert.doesNotMatch(result.output, /analyze-trace exited with code/);
     });
@@ -142,6 +147,7 @@ describe("diagnostics --trace with @typescript/analyze-trace installed", () => {
         assert.equal(result.status, 0, result.output);
         assert.equal(report.exitCode, 0);
         assert.equal(report.traceAnalysis.exitCode, 2);
+        assert.equal(report.traceAnalysis.status, "failed");
         assert.match(result.stderr, /analyze-trace exited with code 2\./);
     });
 
@@ -220,6 +226,76 @@ describe("diagnostics --trace without @typescript/analyze-trace installed", () =
         ]);
         assert.notEqual(result.status, 0);
         assert.match(result.output, /--analyze-trace requires --trace flag\./);
+    });
+});
+
+describe("diagnostics --trace when the compiler crashes", () => {
+    // A stand-in tsc that starts a trace and dies before closing it, as a
+    // compiler that runs out of memory does. Node.js on Windows exits with
+    // 134 when it aborts; elsewhere the process ends with a signal.
+    const crashingTypeScript = path.join(ws.root, "crashing-typescript");
+    ws.write("crashing-typescript/bin/tsc", [
+        "#!/usr/bin/env node",
+        'const fs = require("node:fs");',
+        'const path = require("node:path");',
+        'const traceDir = process.argv[process.argv.indexOf("--generateTrace") + 1];',
+        "fs.mkdirSync(traceDir, { recursive: true });",
+        `fs.writeFileSync(path.join(traceDir, "trace.json"), '[\\n{"pid":1,"tid":1,"ph":"B","name":"createProgram"},\\n');`,
+        'console.error("FATAL ERROR: fake heap out of memory");',
+        'if (process.platform === "win32") process.exit(134);',
+        'process.kill(process.pid, "SIGKILL");',
+        "setTimeout(() => {}, 60_000);",
+        "",
+    ].join("\n"));
+
+    const outcome = process.platform === "win32" ? "exited with code 134" : "was terminated by SIGKILL";
+    const warning = `Trace analysis skipped: TypeScript ${outcome}, so the trace is incomplete.`;
+
+    function crashRun(target, args = []) {
+        const outputDir = freshOutputDir("crash");
+        // The stand-in analyzer would report "Found nothing", as the real one does on a cut-off trace.
+        const result = run(cli, [
+            "diagnostics", target, "-n", "app", "--trace",
+            "--output-dir", outputDir, "--typescript", crashingTypeScript, ...args,
+        ], { cwd: ws.root, env: { ...envWithPathFirst(fakeBin), FAKE_ANALYZE_TRACE_EXIT: "1" } });
+        const [runFolder] = fs.readdirSync(outputDir);
+        const folder = path.join(outputDir, runFolder);
+        return { result, folder, report: readJson(path.join(folder, "app-ts-diagnostics.json")) };
+    }
+
+    test("the analysis is skipped with a warning, and the trace files stay", () => {
+        const { result, folder, report } = crashRun("with-local/packages/app");
+        assert.notEqual(result.status, 0, result.output);
+        assert.equal("traceAnalysis" in report, false);
+        assert.deepEqual(report.warnings, [warning]);
+        assert.ok(result.stderr.includes(`Warning: ${warning}`), result.output);
+        assert.doesNotMatch(result.output, /Running analyze-trace|found no hot spots|Trace analysis written/);
+        assert.equal(fs.existsSync(path.join(folder, "app-trace-analysis.txt")), false);
+        assert.ok(fs.existsSync(path.join(folder, "trace.json")));
+
+        const page = renderReportPage(path.join(folder, "app-ts-diagnostics.html"));
+        assert.ok(page("#adapterWarnings").innerHTML.includes("so the trace is incomplete"));
+    });
+
+    test("the warning replaces the one about a missing analyzer", () => {
+        const { report } = crashRun("without/packages/app");
+        assert.deepEqual(report.warnings, [warning]);
+    });
+
+    test("--allow-npx does not run the analyzer either", () => {
+        const { result, report } = crashRun("without/packages/app", ["--allow-npx"]);
+        assert.equal("traceAnalysis" in report, false);
+        assert.doesNotMatch(result.output, new RegExp(NPX_LINE));
+    });
+
+    test("a compile that fails with errors is still analyzed", () => {
+        ws.createProject("failing", "export const d: number = 'x';\n", "with-local/packages");
+        const { result, report, analysis } = traceRun("with-local/packages/failing");
+        assert.equal(report.exitCode, 2);
+        assert.equal(result.status, 2, result.output);
+        assert.equal(report.traceAnalysis.status, "hot-spots");
+        assert.match(analysis, new RegExp(`^${LOCAL_LINE}$`, "m"));
+        assert.equal("warnings" in report, false);
     });
 });
 

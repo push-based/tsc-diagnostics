@@ -125,6 +125,31 @@ export function traceAnalysisFoundNothing(result: TraceAnalysisResult): boolean 
     return result.exitCode === 1 && /^Found nothing in \d+ project/m.test(result.output);
 }
 
+/** How an analysis ended, as stored in the report's `traceAnalysis.status`. */
+export type TraceAnalysisStatus = "hot-spots" | "nothing-found" | "failed";
+
+/** The analyzer's exit code alone does not tell: 1 is "found nothing" for analyze-trace and a failure for npx. */
+export function traceAnalysisStatus(result: TraceAnalysisResult): TraceAnalysisStatus {
+    if (traceAnalysisFoundNothing(result)) return "nothing-found";
+    return result.exitCode === 0 ? "hot-spots" : "failed";
+}
+
+/**
+ * Whether the compiler ended without finishing its trace: stopped by a
+ * signal, or with an exit code above 128. Shells report a signal as 128 plus
+ * its number, and Node.js on Windows exits with 134 when it aborts (when it
+ * runs out of memory, for example). A compile that fails with errors exits
+ * with a small code and still writes a complete trace.
+ */
+export function compilerCrashed(output: { exitCode: number | null; signal: NodeJS.Signals | null }): boolean {
+    return output.signal !== null || output.exitCode === null || output.exitCode > 128;
+}
+
+/** The warning for a run with `--trace` whose compiler crashed; `outcome` is e.g. "ngc was terminated by SIGABRT". */
+export function incompleteTraceWarning(outcome: string): string {
+    return `Trace analysis skipped: ${outcome}, so the trace is incomplete.`;
+}
+
 export async function runTraceAnalysis(
     invocation: TraceAnalyzerInvocation,
     echo = true,

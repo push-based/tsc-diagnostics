@@ -14,11 +14,14 @@ import { DiagnosticMode, DiagnosticsResult } from "./diagnostic.types";
 import { parseDiagnostics } from "./parse-diagnostics";
 import { renderReport } from "./render-report";
 import {
+    compilerCrashed,
+    incompleteTraceWarning,
     missingTraceAnalyzerWarning,
     resolveTraceAnalyzer,
     runTraceAnalysis,
-    traceAnalysisFoundNothing,
+    traceAnalysisStatus,
 } from "./trace-analysis";
+import type { TraceAnalysisStatus } from "./trace-analysis";
 import { auditTsconfigSettings, applyTsconfigFixes, printFixReport } from "./tsconfig-checks";
 import { loadTypeScriptApi } from "./typescript-api";
 import { findCompileErrors } from "./utils/metric-utils";
@@ -95,6 +98,7 @@ interface TraceAnalysisData {
     command: string[];
     exitCode: number | null;
     signal: NodeJS.Signals | null;
+    status: TraceAnalysisStatus;
     output: string;
     outputFile?: string;
     error?: string;
@@ -244,15 +248,19 @@ function spawnNodeScript(
  * "exited with code 2 (3 compile errors)".
  */
 export function describeCompilerFailure(result: DiagnosticsResult): string {
-    const outcome =
-        result.exitCode === null
-            ? `was terminated by ${result.signal ?? "a signal"}`
-            : `exited with code ${result.exitCode}`;
+    const outcome = describeExit(result);
     const errorCount = findCompileErrors(result).length;
 
     return errorCount > 0
         ? `${outcome} (${errorCount} compile error${errorCount === 1 ? "" : "s"})`
         : outcome;
+}
+
+/** "exited with code 2", or "was terminated by SIGABRT". */
+function describeExit(result: Pick<DiagnosticsResult, "exitCode" | "signal">): string {
+    return result.exitCode === null
+        ? `was terminated by ${result.signal ?? "a signal"}`
+        : `exited with code ${result.exitCode}`;
 }
 
 /** "TypeScript" for tsc (and reports without `compiler`), else the adapter's name. */
@@ -566,7 +574,19 @@ export async function runDiagnostics(
             warn(`Warning: ${warning}`);
         }
 
-        const analyzer = analyzeTrace && tracePathForRun
+        // A compiler that crashed leaves a trace that stops in the middle.
+        // The analyzer would read it and report "found nothing".
+        const traceIncomplete = Boolean(analyzeTrace && tracePathForRun) && compilerCrashed(output);
+
+        if (traceIncomplete) {
+            const warning = incompleteTraceWarning(
+                `${compilerLabel({ compiler: adapter.name })} ${describeExit(output)}`,
+            );
+            warn(`Warning: ${warning}`);
+            warnings.push(warning);
+        }
+
+        const analyzer = analyzeTrace && tracePathForRun && !traceIncomplete
             ? resolveTraceAnalyzer({
                 tracePath: tracePathForRun,
                 cwd: targetRoot,
@@ -575,7 +595,7 @@ export async function runDiagnostics(
             })
             : undefined;
 
-        if (analyzeTrace && tracePathForRun && !analyzer) {
+        if (analyzeTrace && tracePathForRun && !traceIncomplete && !analyzer) {
             const warning = missingTraceAnalyzerWarning();
             warn(`Warning: ${warning}`);
             warnings.push(warning);
@@ -646,6 +666,7 @@ export async function runDiagnostics(
                     command: analysisResult.command,
                     exitCode: analysisResult.exitCode,
                     signal: analysisResult.signal,
+                    status: traceAnalysisStatus(analysisResult),
                     output: analysisResult.output,
                     outputFile: analysisOutputPath,
                 };
@@ -655,9 +676,9 @@ export async function runDiagnostics(
                     `Trace analysis written to:\n${analysisOutputPath}`,
                 );
 
-                if (traceAnalysisFoundNothing(analysisResult)) {
+                if (traceAnalysis.status === "nothing-found") {
                     log("analyze-trace found no hot spots.");
-                } else if (analysisResult.exitCode !== 0) {
+                } else if (traceAnalysis.status === "failed") {
                     warn(
                         analysisResult.signal
                             ? `analyze-trace was stopped by ${analysisResult.signal}.`
@@ -670,6 +691,7 @@ export async function runDiagnostics(
                     command: [...analyzer.command],
                     exitCode: null,
                     signal: null,
+                    status: "failed",
                     output: "",
                     error: (error as Error).message,
                 };

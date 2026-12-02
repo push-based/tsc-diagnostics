@@ -83,6 +83,12 @@ export interface DiagnosticsResult {
         command: string[];
         exitCode: number | null;
         signal: NodeJS.Signals | null;
+        /**
+         * How the analysis ended. analyze-trace exits with 1 when it found no
+         * hot spots, so `exitCode` alone does not tell a failure from that.
+         * Missing in older reports.
+         */
+        status?: "hot-spots" | "nothing-found" | "failed";
         output: string;
         outputFile?: string;
         error?: string;

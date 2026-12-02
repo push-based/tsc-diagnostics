@@ -4823,6 +4823,13 @@ function renderDetailTimingChart(report) {
   document.getElementById("detailTimingPlot").replaceChildren(timingPlot);
 }
 
+// What the analyzer's exit code means, from traceAnalysis.status. analyze-trace
+// exits with 1 when it found no hot spots. Older reports have no status.
+function traceAnalysisStatusText(traceAnalysis) {
+  const text = { "hot-spots": "hot spots found", "nothing-found": "no hot spots found", "failed": "failed" }[traceAnalysis.status];
+  return text ? ` (${text})` : "";
+}
+
 function renderDetailReport(report) {
   const m = report.metrics;
   const traceAnalysis = report.traceAnalysis;
@@ -4917,7 +4924,7 @@ function renderDetailReport(report) {
   const traceSection = document.getElementById("detailTraceAnalysisSection");
   if (traceAnalysis) {
     traceSection.classList.remove("hidden");
-    document.getElementById("detailTraceAnalysisMeta").textContent = `Command: ${(traceAnalysis.command || []).join(" ")} | Exit: ${traceAnalysis.exitCode ?? "n/a"}${traceAnalysis.outputFile ? ` | Saved: ${traceAnalysis.outputFile}` : ""}`;
+    document.getElementById("detailTraceAnalysisMeta").textContent = `Command: ${(traceAnalysis.command || []).join(" ")} | Exit: ${traceAnalysis.exitCode ?? "n/a"}${traceAnalysisStatusText(traceAnalysis)}${traceAnalysis.outputFile ? ` | Saved: ${traceAnalysis.outputFile}` : ""}`;
     document.getElementById("detailTraceAnalysisOutput").textContent = traceAnalysis.error
       ? `Error: ${traceAnalysis.error}`
       : (traceAnalysis.output || "(No analyze-trace output)");

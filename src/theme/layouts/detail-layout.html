@@ -905,6 +905,13 @@ function commandLineLabel(command) {
 
     let currentReport = null;
 
+    // What the analyzer's exit code means, from traceAnalysis.status. analyze-trace
+    // exits with 1 when it found no hot spots. Older reports have no status.
+    function traceAnalysisStatusText(traceAnalysis) {
+      const text = { "hot-spots": "hot spots found", "nothing-found": "no hot spots found", "failed": "failed" }[traceAnalysis.status];
+      return text ? ` (${text})` : "";
+    }
+
     // The compile errors the compiler printed, one line each. Same rule as
     // findCompileErrors() in src/utils/metric-utils.ts.
     function compileErrorLines(report) {
@@ -1229,7 +1236,7 @@ function commandLineLabel(command) {
             const traceOutput = document.querySelector("#traceAnalysisOutput");
 
             traceSection.classList.remove("hidden");
-            traceMeta.textContent = `Command: ${(traceAnalysis.command || []).join(" ")} | Exit: ${traceAnalysis.exitCode ?? "n/a"}${traceAnalysis.outputFile ? ` | Saved: ${traceAnalysis.outputFile}` : ""}`;
+            traceMeta.textContent = `Command: ${(traceAnalysis.command || []).join(" ")} | Exit: ${traceAnalysis.exitCode ?? "n/a"}${traceAnalysisStatusText(traceAnalysis)}${traceAnalysis.outputFile ? ` | Saved: ${traceAnalysis.outputFile}` : ""}`;
             traceOutput.textContent = traceAnalysis.error
                 ? `Error: ${traceAnalysis.error}`
                 : (traceAnalysis.output || "(No analyze-trace output)");
