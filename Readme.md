@@ -54,7 +54,7 @@ npm install --save-dev github:push-based/tsc-diagnostics#v1.0.0     # a tag
 npm install --save-dev github:push-based/tsc-diagnostics#<commit>   # an exact commit
 ```
 
-With pnpm, use the same specifier. With yarn, use `@push-based/tsc-diagnostics@github:push-based/tsc-diagnostics`. While the repository is private, you need read access to it, through an SSH key or HTTPS git credentials such as `gh auth setup-git`.
+With pnpm, use the same specifier. With yarn, use `@push-based/tsc-diagnostics@github:push-based/tsc-diagnostics`.
 
 ## Commands
 
@@ -578,4 +578,4 @@ Afterwards consumers can install `@push-based/tsc-diagnostics@<version>` or pin 
 - Create an environment named `release` under Settings > Environments. Add the variable `GH_APP_ID` (`2781189`) and the secret `GH_APP_PRIVATE_KEY` (ask the engineering manager) to it. Both workflows run in this environment.
 - Publish the first version by hand, because npm only lets you add a trusted publisher once the package exists: run `npm login`, then `npx nx release publish --first-release` from a clean checkout of `main`. Then tag that commit `v1.0.0`, push the tag and create a GitHub release from the 1.0.0 entry in `CHANGELOG.md`, so the next Release run starts from it.
 - On npm, open the package's settings page and add a trusted publisher for GitHub Actions with organization `push-based`, repository `tsc-diagnostics`, workflow `publish.yml` and environment `release`. If no publish succeeds through a new trusted publisher within 48 hours, it expires and you have to create it again.
-- npm only generates provenance for packages published from a public repository. While this repository is private, packages go out without it.
+- npm only generates provenance for packages published from a public repository.
