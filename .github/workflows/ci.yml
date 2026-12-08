@@ -55,14 +55,179 @@ jobs:
           mkdir ../consumer
           cd ../consumer
           npm init -y > /dev/null
-          npm install ../push-based-tsc-diagnostics-*.tgz
+          # TypeScript is a peer dependency: the consumer brings their own.
+          npm install ../push-based-tsc-diagnostics-*.tgz typescript@6
           npx tsc-diagnostics --help
           npx ts-diagnostics --help
           npx ts-diagnostics-aggregate --help
           npx ts-diagnostics-compare --help
           node -e "const api = require('@push-based/tsc-diagnostics'); if (typeof api.analyzeProjectReport !== 'function') process.exit(1)"
+          # The package uses the consumer's TypeScript, not a copy of its own.
+          node -e "
+            const path = require('node:path');
+            const packageDist = path.dirname(require.resolve('@push-based/tsc-diagnostics'));
+            const used = require.resolve('typescript/package.json', { paths: [packageDist] });
+            const own = require.resolve('typescript/package.json');
+            console.log('typescript resolves to', used);
+            if (used !== own || !require(used).version.startsWith('6.')) process.exit(1);
+          "
+          echo '{ "files": [], "references": [{ "path": "./app" }] }' > tsconfig.json
+          npx tsc-diagnostics list | tee list.txt
+          grep -q "app" list.txt
 
       - name: Smoke test running the package with npx without installing it
         run: |
           cd ..
           npx --yes ./push-based-tsc-diagnostics-*.tgz --help
+
+  # TypeScript is a peer dependency, so the published dist/ (built with the
+  # locked TypeScript) runs against whatever version the consumer installed.
+  typescript:
+    name: Published dist/ with TypeScript ${{ matrix.typescript }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        typescript: [5, 6, 7]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # Built with the locked TypeScript: this is the dist/ that gets published.
+      - run: npm run build
+
+      - name: Install the latest TypeScript ${{ matrix.typescript }}.x in place of the locked one
+        run: |
+          npm install --no-save "typescript@${{ matrix.typescript }}"
+          node -p "'Testing with TypeScript ' + require('typescript/package.json').version"
+
+      # No rebuild: npm test would build with the swapped TypeScript.
+      - name: Run the tests against the published dist/
+        if: matrix.typescript != 7
+        run: node scripts/run-tests.js
+
+      # TypeScript 7 has no JavaScript API: diagnostics only spawns tsc and
+      # keeps working, the commands that parse tsconfig files stop with a message.
+      - name: Smoke test with TypeScript 7
+        if: matrix.typescript == 7
+        run: |
+          cli="$GITHUB_WORKSPACE/dist/cli.js"
+          mkdir -p ../ts7/app/src
+          cd ../ts7
+          echo 'export const app: number = 1;' > app/src/index.ts
+          echo '{ "compilerOptions": { "strict": true, "noEmit": true, "skipLibCheck": true }, "include": ["src"] }' > app/tsconfig.json
+          echo '{ "files": [], "references": [{ "path": "./app" }] }' > tsconfig.json
+
+          node "$cli" diagnostics app --typescript "$GITHUB_WORKSPACE/node_modules/typescript"
+          node -e "
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const dir = path.join('app', 'ts-diagnostics', fs.readdirSync(path.join('app', 'ts-diagnostics'))[0]);
+            const report = JSON.parse(fs.readFileSync(path.join(dir, 'app-ts-diagnostics.json'), 'utf8'));
+            console.log('exitCode', report.exitCode, 'metrics', Object.keys(report.metrics).join(', '));
+            if (report.exitCode !== 0 || !report.metrics.totalTime) process.exit(1);
+          "
+
+          expected="This command needs the TypeScript 5 or 6 JavaScript API. Found TypeScript 7."
+          for command in "fix-tsconfig ." "list" "diagnostics app --fix --typescript $GITHUB_WORKSPACE/node_modules/typescript"; do
+            if node "$cli" $command > output.txt 2>&1; then
+              cat output.txt
+              echo "::error::'$command' should fail on TypeScript 7"
+              exit 1
+            fi
+            if ! grep -qF "$expected" output.txt; then
+              cat output.txt
+              echo "::error::'$command' did not explain that TypeScript 7 has no JavaScript API"
+              exit 1
+            fi
+            echo "ok: $command fails with the expected message"
+          done
+
+  angular:
+    name: Angular adapter (compiler-cli ${{ matrix.angular }}, TypeScript ${{ matrix.typescript }}, ${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # compiler-cli 22 needs TypeScript 6.0 and Node ^22.22.3 || ^24.15.0.
+          - { angular: 22, typescript: "~6.0.3", node: 22, os: ubuntu-latest }
+          - { angular: 22, typescript: "~6.0.3", node: 24, os: ubuntu-latest }
+          - { angular: 22, typescript: "~6.0.3", node: 24, os: windows-latest }
+          # compiler-cli 21 needs TypeScript >=5.9 <6.1 and runs on Node 20.19+.
+          - { angular: 21, typescript: "~5.9.3", node: 20, os: ubuntu-latest }
+          - { angular: 21, typescript: "~5.9.3", node: 22, os: ubuntu-latest }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      # Resolve the adapter's dev dependencies for this row without the
+      # lockfile, which pins compiler-cli 22 with a nested typescript@6.0.
+      # npm 10 keeps that nested copy under compiler-cli 21 (which accepts
+      # it) even after `npm install typescript@5.9`, so a locked install
+      # would test TypeScript 6.0 in the 5.9 rows. Edits this checkout only.
+      - name: Install compiler-cli ${{ matrix.angular }} and TypeScript ${{ matrix.typescript }}
+        run: |
+          npm pkg set --workspace packages/angular \
+            "devDependencies.@angular/compiler-cli=^${{ matrix.angular }}.0.0" \
+            "devDependencies.@angular/compiler=^${{ matrix.angular }}.0.0" \
+            "devDependencies.@angular/core=^${{ matrix.angular }}.0.0" \
+            "devDependencies.@angular/build=^${{ matrix.angular }}.0.0" \
+            "devDependencies.ng-packagr=^${{ matrix.angular }}.0.0" \
+            "devDependencies.typescript=${{ matrix.typescript }}"
+          rm package-lock.json
+          npm install --no-audit --no-fund
+
+      # The adapter tests run the root CLI from dist/.
+      - run: npm run build
+
+      - name: Check the versions the fixture resolves
+        working-directory: packages/angular/test/fixtures/lib
+        env:
+          EXPECTED_ANGULAR: ${{ matrix.angular }}
+          EXPECTED_TYPESCRIPT: ${{ matrix.typescript }}
+        run: |
+          node -e '
+            const { createRequire } = require("node:module");
+            const fromFixture = createRequire(process.cwd() + "/noop.js");
+            const cli = fromFixture.resolve("@angular/compiler-cli/package.json");
+            const angular = require(cli).version;
+            const typescript = createRequire(cli)("typescript/package.json").version;
+            console.log("compiler-cli", angular);
+            console.log("typescript (from compiler-cli)", typescript);
+            const wantTs = process.env.EXPECTED_TYPESCRIPT.replace(/^~/, "").split(".").slice(0, 2).join(".");
+            if (angular.split(".")[0] !== process.env.EXPECTED_ANGULAR || !typescript.startsWith(wantTs + ".")) {
+              console.error(`::error::expected compiler-cli ${process.env.EXPECTED_ANGULAR} with TypeScript ${wantTs}`);
+              process.exit(1);
+            }
+            // The builders of the dump tests.
+            for (const builder of ["ng-packagr", "@angular/build"]) {
+              const version = fromFixture(builder + "/package.json").version;
+              console.log(builder, version);
+              if (version.split(".")[0] !== process.env.EXPECTED_ANGULAR) {
+                console.error(`::error::expected ${builder} ${process.env.EXPECTED_ANGULAR}`);
+                process.exit(1);
+              }
+            }
+          '
+
+      - run: npm test
+        working-directory: packages/angular
+
+      - name: Check the package can be published
+        if: runner.os == 'Linux' && matrix.angular == 22 && matrix.node == 24
+        working-directory: packages/angular
+        run: npm publish --dry-run --ignore-scripts

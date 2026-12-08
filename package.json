@@ -35,6 +35,9 @@
     "dist",
     "CHANGELOG.md"
   ],
+  "workspaces": [
+    "packages/*"
+  ],
   "engines": {
     "node": ">=20"
   },
@@ -45,19 +48,29 @@
     "build": "npm run clean && tsc && node scripts/copy-assets.js",
     "dev": "tsc --watch",
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
-    "test": "npm run build && node --test",
+    "test": "npm run build && node scripts/run-tests.js",
     "prepublishOnly": "npm test",
     "diagnostics": "node dist/cli.js diagnostics",
     "aggregate": "node dist/cli.js aggregate",
-    "compare": "node dist/cli.js compare"
+    "compare": "node dist/cli.js compare",
+    "test:angular": "npm run build && npm test --workspace packages/angular"
   },
   "dependencies": {
-    "tinyglobby": "^0.2.17",
-    "typescript": "^5.0.0"
+    "tinyglobby": "^0.2.17"
+  },
+  "peerDependencies": {
+    "@typescript/analyze-trace": ">=0.10.0",
+    "typescript": ">=5.0.0 <7"
+  },
+  "peerDependenciesMeta": {
+    "@typescript/analyze-trace": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@nx/js": "23.3.1",
     "@types/node": "^20.19.0",
-    "nx": "23.3.1"
+    "nx": "23.3.1",
+    "typescript": "~5.9.3"
   }
 }

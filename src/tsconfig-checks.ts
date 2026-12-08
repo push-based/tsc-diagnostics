@@ -1,8 +1,9 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { globSync } from 'tinyglobby';
-import ts from 'typescript';
+import type ts from 'typescript';
 import { appendJsoncArrayItem, JsoncEditError, setJsoncValue } from './jsonc-edit';
+import { loadTypeScriptApi } from './typescript-api';
 
 const SOLUTION_CONFIG_NAME = 'tsconfig.json';
 
@@ -194,6 +195,7 @@ function describeDiagnostic(
   workspaceRoot: string,
   diagnostic: ts.Diagnostic
 ): string {
+  const ts = loadTypeScriptApi();
   const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ');
   if (!diagnostic.file || diagnostic.start === undefined) return message;
   const { line, character } = ts.getLineAndCharacterOfPosition(
@@ -236,6 +238,7 @@ function orderExtendsChain(
  * (relative paths with or without `.json`, packages, arrays).
  */
 function createTsConfigLoader(workspaceRoot: string): TsConfigLoader {
+  const ts = loadTypeScriptApi();
   const root = resolve(workspaceRoot);
   // Shared, so a base config extended by many projects is parsed once.
   const extendedConfigCache = new Map<string, ts.ExtendedConfigCacheEntry>();
@@ -751,6 +754,7 @@ function planFixesForConfig(
   report: ConfigReport,
   loadTsConfig: TsConfigLoader
 ): PlannedFix {
+  const ts = loadTypeScriptApi();
   const unaudited = report.findings.find((finding) =>
     UNAUDITED_FINDING_IDS.has(finding.id)
   );

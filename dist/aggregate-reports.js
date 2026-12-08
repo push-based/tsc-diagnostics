@@ -8,9 +8,11 @@ exports.runAggregateCli = runAggregateCli;
 const promises_1 = require("node:fs/promises");
 const node_path_1 = require("node:path");
 const node_process_1 = __importDefault(require("node:process"));
+const diagnostic_types_1 = require("./diagnostic.types");
 const glob_1 = require("./glob");
 const serialize_for_script_1 = require("./serialize-for-script");
 const theme_splice_1 = require("./theme-splice");
+const usage_error_1 = require("./usage-error");
 function printUsage() {
     console.log(`
 Usage:
@@ -48,7 +50,7 @@ function parseArgs(argv) {
         const arg = argv[i];
         if (arg === "-o" || arg === "--output") {
             if (!argv[i + 1] || argv[i + 1].startsWith("-")) {
-                throw new Error("Missing value for --output option");
+                throw new usage_error_1.UsageError("Missing value for --output option");
             }
             outputFile = argv[++i];
         }
@@ -59,7 +61,7 @@ function parseArgs(argv) {
             recursive = false;
         }
         else if (arg.startsWith("-")) {
-            throw new Error(`Unknown option: ${arg}`);
+            throw new usage_error_1.UsageError(`Unknown option: ${arg}`);
         }
         else {
             hasPositionalInputs = true;
@@ -181,16 +183,19 @@ function calculateSummaryStats(reports) {
     };
 }
 /**
- * Identifies the project a report was run on: its root folder plus the `-p`
- * tsconfig, when one was given. `targetName` is only the folder's basename,
- * so it is not unique (`apps/web` and `libs/web` are both "web").
+ * Identifies the project a report was run on: its root folder, the `-p`
+ * tsconfig when one was given, and the report name. The name alone is not
+ * unique (`apps/web` and `libs/web` are both "web"), but runs of one
+ * tsconfig under different `--name` values are different projects. Reports
+ * without `--name` (and all 1.0.0 reports) are named after the root folder,
+ * so for them the name adds nothing.
  */
 function projectKey(report) {
     const root = report.targetRoot || report.targetName;
     // `-p` is relative to the root; resolving it makes `./tsconfig.json`
     // and `tsconfig.json` the same project.
     const project = report.project ? (0, node_path_1.resolve)(root, report.project) : "";
-    return JSON.stringify([root, project]);
+    return JSON.stringify([root, project, report.targetName]);
 }
 /** When the run finished, in ms since the epoch; -Infinity when unknown. */
 function runTime(report) {
@@ -198,19 +203,54 @@ function runTime(report) {
     return Number.isNaN(time) ? -Infinity : time;
 }
 /**
- * Row names for the summary table: `targetName` (plus the `-p` tsconfig),
- * or the root folder relative to the current directory when several
- * projects share that name.
+ * The `-p` tsconfig as shown in labels: as given, or relative to the target
+ * root when it was given as an absolute path.
+ */
+function projectLabel(report) {
+    const project = report.project ?? "";
+    if (!(0, node_path_1.isAbsolute)(project) || !report.targetRoot)
+        return project;
+    return (0, node_path_1.relative)(report.targetRoot, project).split(node_path_1.sep).join("/") || project;
+}
+/**
+ * Whether the report was given a name with `--name`. Reports say so in
+ * `nameSource`. Older reports do not; without `--name` their name is the
+ * target root's folder name, so any other name counts as given.
+ */
+function hasExplicitName(report) {
+    if (report.nameSource !== undefined)
+        return report.nameSource === "option";
+    const folder = (report.targetRoot ?? "").split(/[\\/]+/).filter(Boolean).pop();
+    return Boolean(folder) && report.targetName !== folder;
+}
+/** Index lists of the entries in `labels` that occur more than once. */
+function repeatedLabels(labels) {
+    const groups = new Map();
+    labels.forEach((label, index) => groups.set(label, [...(groups.get(label) ?? []), index]));
+    return new Set([...groups.values()].filter((indexes) => indexes.length > 1).flat());
+}
+/**
+ * Row names for the summary table. Without `--name`: `targetName` plus the
+ * `-p` tsconfig, or the root folder relative to the current directory when
+ * several projects share that label. With `--name`: the name alone, plus
+ * the `-p` tsconfig only when two rows would otherwise look the same, plus
+ * the root folder in brackets when that is still not enough. The HTML list
+ * report (`reportLabels` in list-layout.html) follows the same rules.
  */
 function tableNames(reports) {
-    const withProject = (name, report) => report.project ? `${name}/${report.project}` : name;
-    const names = reports.map((report) => withProject(report.targetName, report));
-    const counts = new Map();
-    for (const name of names)
-        counts.set(name, (counts.get(name) ?? 0) + 1);
-    return reports.map((report, index) => counts.get(names[index]) > 1 && report.targetRoot
-        ? withProject((0, node_path_1.relative)(node_process_1.default.cwd(), report.targetRoot) || ".", report)
-        : names[index]);
+    const withProject = (name, report) => report.project ? `${name}/${projectLabel(report)}` : name;
+    const names = reports.map((report) => hasExplicitName(report) ? report.targetName : withProject(report.targetName, report));
+    for (const index of repeatedLabels(names)) {
+        if (hasExplicitName(reports[index]))
+            names[index] = withProject(reports[index].targetName, reports[index]);
+    }
+    const repeated = repeatedLabels(names);
+    return reports.map((report, index) => {
+        if (!repeated.has(index) || !report.targetRoot)
+            return names[index];
+        const root = (0, node_path_1.relative)(node_process_1.default.cwd(), report.targetRoot) || ".";
+        return hasExplicitName(report) ? `${names[index]} (${root})` : withProject(root, report);
+    });
 }
 async function loadTemplate(templatePath) {
     try {
@@ -258,7 +298,13 @@ async function runAggregateCli(args) {
             const content = await (0, promises_1.readFile)(file, "utf8");
             const parsed = JSON.parse(content);
             if (parsed && typeof parsed === "object" && "schemaVersion" in parsed && "metrics" in parsed) {
-                reports.push(parsed);
+                if ((0, diagnostic_types_1.isSupportedSchemaVersion)(parsed.schemaVersion)) {
+                    reports.push(parsed);
+                }
+                else {
+                    console.warn(`Skipping ${file}: report schemaVersion ${JSON.stringify(parsed.schemaVersion)} ` +
+                        `is not supported (supported: ${diagnostic_types_1.SUPPORTED_SCHEMA_VERSIONS.join(", ")}).`);
+                }
             }
             else {
                 console.warn(`Skipping invalid diagnostic report file: ${file}`);
@@ -307,6 +353,7 @@ async function runAggregateCli(args) {
         return {
             "Target Name": names[index],
             "Mode": r.mode,
+            "Compiler": (0, diagnostic_types_1.reportCompiler)(r),
             "Files": m.files?.value ?? "-",
             "Total Time (s)": formatTimeToSeconds(m.totalTime),
             "Check Time (s)": formatTimeToSeconds(m.checkTime),
@@ -343,8 +390,5 @@ async function runAggregateCli(args) {
 }
 // Allow running this file directly (the `ts-diagnostics-aggregate` bin).
 if (require.main === module) {
-    runAggregateCli(node_process_1.default.argv.slice(2)).catch((error) => {
-        console.error("Unhandled error:", error);
-        node_process_1.default.exit(1);
-    });
+    runAggregateCli(node_process_1.default.argv.slice(2)).catch(usage_error_1.exitWithCliError);
 }

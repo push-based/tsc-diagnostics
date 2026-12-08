@@ -1,0 +1,495 @@
+"use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.buildDateStamp = buildDateStamp;
+exports.createRunDirectory = createRunDirectory;
+exports.reportName = reportName;
+exports.validateReportName = validateReportName;
+exports.describeCompilerFailure = describeCompilerFailure;
+exports.compilerLabel = compilerLabel;
+exports.normalizeAdapterOptions = normalizeAdapterOptions;
+exports.resolveCompiler = resolveCompiler;
+exports.runDiagnostics = runDiagnostics;
+const node_child_process_1 = require("node:child_process");
+const node_fs_1 = require("node:fs");
+const promises_1 = require("node:fs/promises");
+const node_path_1 = require("node:path");
+const node_process_1 = __importDefault(require("node:process"));
+const load_1 = require("./adapters/load");
+const tsc_1 = require("./adapters/tsc");
+const parse_diagnostics_1 = require("./parse-diagnostics");
+const render_report_1 = require("./render-report");
+const trace_analysis_1 = require("./trace-analysis");
+const tsconfig_checks_1 = require("./tsconfig-checks");
+const typescript_api_1 = require("./typescript-api");
+const metric_utils_1 = require("./utils/metric-utils");
+const usage_error_1 = require("./usage-error");
+function buildDateStamp(date) {
+    return date
+        .toISOString()
+        .replace(/:/g, "-")
+        .replace(/\..+$/, "");
+}
+/**
+ * Creates and returns a new run folder `<base>/<stamp>`. When that folder
+ * exists already (a run started in the same second), it uses
+ * `<stamp>_2`, `<stamp>_3`, ... instead, so two runs never share a folder.
+ * Creating the folder without `recursive` fails when it exists, which also
+ * keeps concurrent processes apart.
+ *
+ * The separator is `_` because it sorts after `/` and `\`: both the folder
+ * names and full report paths (`<stamp>/x.json` before `<stamp>_2/x.json`)
+ * then sort chronologically as strings. A `-` would sort before `/`.
+ */
+async function createRunDirectory(baseDirectory, stamp) {
+    await (0, promises_1.mkdir)(baseDirectory, { recursive: true });
+    for (let attempt = 1;; attempt += 1) {
+        const runDirectory = (0, node_path_1.resolve)(baseDirectory, attempt === 1 ? stamp : `${stamp}_${attempt}`);
+        try {
+            await (0, promises_1.mkdir)(runDirectory);
+            return runDirectory;
+        }
+        catch (error) {
+            if (error.code !== "EEXIST") {
+                throw error;
+            }
+        }
+    }
+}
+/** The report name: `--name`, or the target root's folder name. */
+function reportName(options) {
+    return options.name ?? (0, node_path_1.basename)(options.targetRoot);
+}
+/** Throws when `value` cannot be used as a report name. */
+function validateReportName(value, option) {
+    if (value.trim() === "") {
+        throw new usage_error_1.UsageError(`${option} must not be empty.`);
+    }
+    if (/[\\/]/.test(value)) {
+        throw new usage_error_1.UsageError(`Invalid ${option} "${value}": the name must not contain "/" or "\\".`);
+    }
+    return value;
+}
+/**
+ * Runs `node [...nodeOptions] <script> [...args]` in `cwd`, copying the
+ * output to the console unless `quiet`. This is `CompilerContext.spawnNode`.
+ */
+function spawnNodeScript(script, args, settings) {
+    // Built once, so the recorded command is exactly what is spawned.
+    const command = [
+        node_process_1.default.execPath,
+        ...settings.nodeOptions,
+        script,
+        ...args,
+    ];
+    return new Promise((resolveRun, reject) => {
+        const child = (0, node_child_process_1.spawn)(command[0], command.slice(1), {
+            cwd: settings.cwd,
+            env: {
+                ...node_process_1.default.env,
+                FORCE_COLOR: settings.pretty
+                    ? node_process_1.default.env.FORCE_COLOR
+                    : "0",
+                NO_COLOR: settings.pretty
+                    ? node_process_1.default.env.NO_COLOR
+                    : "1",
+            },
+            stdio: [
+                "ignore",
+                "pipe",
+                "pipe",
+            ],
+        });
+        let stdout = "";
+        let stderr = "";
+        child.stdout.setEncoding("utf8");
+        child.stderr.setEncoding("utf8");
+        child.stdout.on("data", (chunk) => {
+            stdout += chunk;
+            if (!settings.quiet)
+                node_process_1.default.stdout.write(chunk);
+        });
+        child.stderr.on("data", (chunk) => {
+            stderr += chunk;
+            if (!settings.quiet)
+                node_process_1.default.stderr.write(chunk);
+        });
+        child.once("error", reject);
+        child.once("close", (exitCode, signal) => {
+            resolveRun({ command, exitCode, signal, stdout, stderr });
+        });
+    });
+}
+/**
+ * Describes how a failed compiler run ended, e.g.
+ * "exited with code 2 (3 compile errors)".
+ */
+function describeCompilerFailure(result) {
+    const outcome = describeExit(result);
+    const errorCount = (0, metric_utils_1.findCompileErrors)(result).length;
+    return errorCount > 0
+        ? `${outcome} (${errorCount} compile error${errorCount === 1 ? "" : "s"})`
+        : outcome;
+}
+/** "exited with code 2", or "was terminated by SIGABRT". */
+function describeExit(result) {
+    return result.exitCode === null
+        ? `was terminated by ${result.signal ?? "a signal"}`
+        : `exited with code ${result.exitCode}`;
+}
+/** "TypeScript" for tsc (and reports without `compiler`), else the adapter's name. */
+function compilerLabel(result) {
+    return result.compiler === undefined || result.compiler === tsc_1.tscAdapter.name
+        ? "TypeScript"
+        : result.compiler;
+}
+/**
+ * Checks `adapterOptions` against the options the adapter declares and
+ * fills in `false` for declared boolean options that were not given.
+ */
+function normalizeAdapterOptions(adapter, given = {}) {
+    const declared = new Map((adapter.options ?? []).map((option) => [option.name, option]));
+    const values = {};
+    for (const [name, value] of Object.entries(given)) {
+        const option = declared.get(name);
+        if (!option) {
+            const known = [...declared.keys()].map((key) => `"${key}"`).join(", ");
+            throw new usage_error_1.UsageError(`The "${adapter.name}" compiler adapter has no option "${name}"` +
+                (known ? ` (it has ${known}).` : " (it declares no options)."));
+        }
+        if (typeof value !== option.type) {
+            throw new usage_error_1.UsageError(`Option "${name}" of the "${adapter.name}" compiler adapter must be a ${option.type}.`);
+        }
+        values[name] = value;
+    }
+    for (const option of declared.values()) {
+        if (option.type === "boolean" && !(option.name in values)) {
+            values[option.name] = false;
+        }
+    }
+    return values;
+}
+function checkRunOutput(output, adapter) {
+    const value = output;
+    if (!value ||
+        !Array.isArray(value.command) ||
+        typeof value.stdout !== "string" ||
+        typeof value.stderr !== "string" ||
+        (value.exitCode !== null && typeof value.exitCode !== "number")) {
+        throw new Error(`The "${adapter.name}" compiler adapter's run() must resolve with ` +
+            "{ command: string[], exitCode, signal, stdout: string, stderr: string }.");
+    }
+    return { ...value, signal: value.signal ?? null };
+}
+/** The adapter for `compiler`: built-in, loaded by name or path, or checked as given. */
+async function resolveCompiler(compiler) {
+    if (compiler === undefined) {
+        return tsc_1.tscAdapter;
+    }
+    if (typeof compiler === "string") {
+        return (0, load_1.loadAdapter)(compiler);
+    }
+    return compiler === tsc_1.tscAdapter ? compiler : (0, load_1.validateAdapter)(compiler, "the compiler option");
+}
+/**
+ * Runs one diagnostics run and writes its JSON (and HTML) report.
+ *
+ * Resolves when the compiler ran, also when it failed (check
+ * `result.exitCode`). Rejects when the run cannot happen: bad options, an
+ * adapter that cannot be loaded, a compiler that cannot be found. Never calls
+ * `process.exit` and never reads `process.argv`.
+ *
+ * Steps: adapter `resolveCli` (Mode A) → `--fix` → `setup` → compile →
+ * `parseDiagnostics(stdout + stderr)` → `validate` → trace analysis →
+ * reports → `teardown` (always, once the run folder exists).
+ */
+/**
+ * The `-p` value to run with. The compiler runs in the target root, so a
+ * relative path is resolved from there and passed on as given. Callers that
+ * run from a workspace root (task runners, scripts) often pass a path
+ * relative to that root instead: when the target root has no such file but
+ * the current directory does, that file's absolute path is used.
+ */
+function resolveProjectOption(project, targetRoot) {
+    if (project === undefined || (0, node_path_1.isAbsolute)(project)) {
+        return project;
+    }
+    if ((0, node_fs_1.existsSync)((0, node_path_1.resolve)(targetRoot, project))) {
+        return project;
+    }
+    const fromCurrentDirectory = (0, node_path_1.resolve)(node_process_1.default.cwd(), project);
+    return (0, node_fs_1.existsSync)(fromCurrentDirectory) ? fromCurrentDirectory : project;
+}
+async function runDiagnostics(runOptions) {
+    if (!runOptions || typeof runOptions.targetRoot !== "string" || runOptions.targetRoot === "") {
+        throw new usage_error_1.UsageError("runDiagnostics needs a targetRoot.");
+    }
+    const quiet = runOptions.quiet ?? false;
+    const log = (...parts) => {
+        if (!quiet)
+            console.log(...parts);
+    };
+    const warn = (...parts) => {
+        if (!quiet)
+            console.warn(...parts);
+    };
+    const targetRoot = (0, node_path_1.resolve)(runOptions.targetRoot);
+    const project = resolveProjectOption(runOptions.project, targetRoot);
+    if (project !== runOptions.project) {
+        log(`Project: ${project} (not found in the target root, taken from the current directory)`);
+    }
+    const mode = runOptions.mode ?? "diagnostics";
+    const trace = runOptions.trace ?? false;
+    const analyzeTrace = runOptions.analyzeTrace ?? trace;
+    const build = runOptions.build ?? false;
+    const pretty = runOptions.pretty ?? false;
+    const extraArgs = [...(runOptions.extraArgs ?? [])];
+    const nodeOptions = [...(runOptions.nodeOptions ?? [])];
+    const reportFormat = runOptions.reportFormat === undefined ? "html" : runOptions.reportFormat;
+    if (mode !== "diagnostics" && mode !== "extendedDiagnostics") {
+        throw new usage_error_1.UsageError(`Invalid diagnostics mode "${String(mode)}". ` +
+            'Expected "diagnostics" or "extendedDiagnostics".');
+    }
+    if (runOptions.name !== undefined) {
+        validateReportName(runOptions.name, "name");
+    }
+    if (runOptions.outputDir && runOptions.outputBase) {
+        throw new usage_error_1.UsageError("--output-dir and -o/--output-base cannot be combined. " +
+            "Use --output-dir for <dir>/<timestamp>/, or -o for <dir>/ts-diagnostics/<timestamp>/.");
+    }
+    if (analyzeTrace && !trace) {
+        throw new usage_error_1.UsageError("--analyze-trace requires --trace flag.");
+    }
+    const adapter = await resolveCompiler(runOptions.compiler);
+    const adapterOptions = normalizeAdapterOptions(adapter, runOptions.adapterOptions);
+    if (build && !adapter.supportsBuild) {
+        throw new usage_error_1.UsageError(`The "${adapter.name}" compiler adapter does not support --build.`);
+    }
+    if (trace && !adapter.supportsTrace) {
+        throw new usage_error_1.UsageError(`The "${adapter.name}" compiler adapter does not support --trace.`);
+    }
+    // --fix needs the TypeScript JavaScript API; fail before writing anything.
+    if (runOptions.fix)
+        (0, typescript_api_1.loadTypeScriptApi)();
+    const targetName = reportName({ name: runOptions.name, targetRoot });
+    const baseOutputDirectory = runOptions.outputDir !== undefined
+        ? (0, node_path_1.resolve)(runOptions.outputDir)
+        : (0, node_path_1.resolve)(runOptions.outputBase !== undefined
+            ? (0, node_path_1.resolve)(runOptions.outputBase)
+            : targetRoot, `ts-diagnostics`);
+    const runOutputDirectory = await createRunDirectory(baseOutputDirectory, buildDateStamp(new Date()));
+    const tracePathForRun = trace
+        ? runOutputDirectory
+        : undefined;
+    // One context per run, passed as the same instance to every adapter hook.
+    const ctx = {
+        targetRoot,
+        ...(project !== undefined
+            ? { project: (0, node_path_1.resolve)(targetRoot, project) }
+            : {}),
+        mode,
+        build,
+        pretty,
+        ...(tracePathForRun !== undefined ? { tracePath: tracePathForRun } : {}),
+        outputDir: runOutputDirectory,
+        extraArgs,
+        adapterOptions,
+        nodeOptions,
+        ...(runOptions.typescriptPath !== undefined
+            ? { typescriptPath: runOptions.typescriptPath }
+            : {}),
+        quiet,
+        spawnNode: (script, args) => spawnNodeScript(script, args, { cwd: targetRoot, nodeOptions, pretty, quiet }),
+    };
+    let reportWritten = false;
+    try {
+        const cliPath = adapter.resolveCli ? adapter.resolveCli(ctx) : undefined;
+        let fixReport;
+        if (runOptions.fix) {
+            log("\nAuditing and applying tsconfig fixes before diagnostics...\n");
+            const auditReport = (0, tsconfig_checks_1.auditTsconfigSettings)({
+                workspaceRoot: targetRoot,
+            });
+            const appliedFixes = (0, tsconfig_checks_1.applyTsconfigFixes)({
+                workspaceRoot: targetRoot,
+                report: auditReport,
+                dryRun: false,
+            });
+            if (!quiet)
+                (0, tsconfig_checks_1.printFixReport)(appliedFixes);
+            fixReport = appliedFixes;
+        }
+        log(`Compiler: ${adapter.name}`);
+        if (cliPath !== undefined) {
+            log(`Compiler CLI: ${cliPath}`);
+        }
+        log(`\nRunning --${mode} in ` +
+            `${targetRoot}\n`);
+        log(`Run output directory: ${runOutputDirectory}`);
+        await adapter.setup?.(ctx);
+        const startedAt = new Date();
+        const startedTime = node_process_1.default.hrtime.bigint();
+        let output;
+        if (adapter.run) {
+            output = checkRunOutput(await adapter.run(ctx), adapter);
+        }
+        else {
+            // The arguments tsc would get; the user's -p is passed as given.
+            const baseArgs = (0, tsc_1.buildCompilerArguments)({ mode, build, project, pretty, extraArgs }, tracePathForRun);
+            const args = adapter.buildArgs ? adapter.buildArgs(ctx, baseArgs) : baseArgs;
+            output = await ctx.spawnNode(cliPath, args);
+        }
+        const finishedAt = new Date();
+        const durationMs = Number(node_process_1.default.hrtime.bigint() -
+            startedTime) / 1_000_000;
+        const compilerOutput = [
+            output.stdout,
+            output.stderr,
+        ]
+            .filter(Boolean)
+            .join("\n");
+        const warnings = [...(adapter.validate?.(ctx, output) ?? [])];
+        for (const warning of warnings) {
+            warn(`Warning: ${warning}`);
+        }
+        // A compiler that crashed leaves a trace that stops in the middle.
+        // The analyzer would read it and report "found nothing".
+        const traceIncomplete = Boolean(analyzeTrace && tracePathForRun) && (0, trace_analysis_1.compilerCrashed)(output);
+        if (traceIncomplete) {
+            const warning = (0, trace_analysis_1.incompleteTraceWarning)(`${compilerLabel({ compiler: adapter.name })} ${describeExit(output)}`);
+            warn(`Warning: ${warning}`);
+            warnings.push(warning);
+        }
+        const analyzer = analyzeTrace && tracePathForRun && !traceIncomplete
+            ? (0, trace_analysis_1.resolveTraceAnalyzer)({
+                tracePath: tracePathForRun,
+                cwd: targetRoot,
+                searchFrom: [targetRoot, node_process_1.default.cwd()],
+                allowNpx: runOptions.allowNpx ?? false,
+            })
+            : undefined;
+        if (analyzeTrace && tracePathForRun && !traceIncomplete && !analyzer) {
+            const warning = (0, trace_analysis_1.missingTraceAnalyzerWarning)();
+            warn(`Warning: ${warning}`);
+            warnings.push(warning);
+        }
+        const traceFiles = tracePathForRun && (0, node_fs_1.existsSync)(tracePathForRun)
+            ? await (0, promises_1.readdir)(tracePathForRun)
+            : undefined;
+        const result = {
+            schemaVersion: 2,
+            compiler: adapter.name,
+            mode,
+            targetRoot,
+            targetName,
+            nameSource: runOptions.name !== undefined ? "option" : "folder",
+            ...(project && project !== 'tsconfig.lib.json' ? { project } : {}),
+            ...(runOptions.note !== undefined ? { note: runOptions.note } : {}),
+            generatedAt: finishedAt.toISOString(),
+            command: output.command,
+            cwd: targetRoot,
+            startedAt: startedAt.toISOString(),
+            finishedAt: finishedAt.toISOString(),
+            durationMs,
+            exitCode: output.exitCode,
+            signal: output.signal,
+            metrics: (0, parse_diagnostics_1.parseDiagnostics)(compilerOutput),
+            ...(warnings.length > 0 ? { warnings } : {}),
+            stdout: output.stdout,
+            stderr: output.stderr,
+            ...(traceFiles && { traceFiles }),
+        };
+        let traceAnalysis;
+        let traceAnalysisFile;
+        if (analyzer && tracePathForRun) {
+            log(`\nRunning analyze-trace${analyzer.source === "npx" ? " (npx)" : ""} for:\n${tracePathForRun}`);
+            const analysisOutputPath = (0, node_path_1.resolve)(runOutputDirectory, `${targetName}-trace-analysis.txt`);
+            try {
+                const analysisResult = await (0, trace_analysis_1.runTraceAnalysis)(analyzer, !quiet);
+                await (0, promises_1.writeFile)(analysisOutputPath, `${analysisResult.output}\n`, "utf8");
+                traceAnalysis = {
+                    tracePath: tracePathForRun,
+                    command: analysisResult.command,
+                    exitCode: analysisResult.exitCode,
+                    signal: analysisResult.signal,
+                    status: (0, trace_analysis_1.traceAnalysisStatus)(analysisResult),
+                    output: analysisResult.output,
+                    outputFile: analysisOutputPath,
+                };
+                traceAnalysisFile = analysisOutputPath;
+                log(`Trace analysis written to:\n${analysisOutputPath}`);
+                if (traceAnalysis.status === "nothing-found") {
+                    log("analyze-trace found no hot spots.");
+                }
+                else if (traceAnalysis.status === "failed") {
+                    warn(analysisResult.signal
+                        ? `analyze-trace was stopped by ${analysisResult.signal}.`
+                        : `analyze-trace exited with code ${String(analysisResult.exitCode)}.`);
+                }
+            }
+            catch (error) {
+                traceAnalysis = {
+                    tracePath: tracePathForRun,
+                    command: [...analyzer.command],
+                    exitCode: null,
+                    signal: null,
+                    status: "failed",
+                    output: "",
+                    error: error.message,
+                };
+                warn(`Warning: Failed to run analyze-trace: ${error.message}`);
+            }
+        }
+        const resultWithAnalysis = {
+            ...result,
+            ...(traceAnalysis ? { traceAnalysis } : {}),
+            ...(fixReport ? { fixReport } : {}),
+        };
+        const outputPath = (0, node_path_1.resolve)(runOutputDirectory, `${targetName}-ts-diagnostics.json`);
+        reportWritten = true;
+        await (0, promises_1.writeFile)(outputPath, `${JSON.stringify(resultWithAnalysis, null, 2)}\n`, "utf8");
+        log(`\nJSON diagnostics written to:\n${outputPath}`);
+        let reportOutputPath;
+        if (reportFormat !== null) {
+            reportOutputPath = (0, node_path_1.resolve)(runOutputDirectory, `${targetName}-ts-diagnostics.html`);
+            await (0, render_report_1.renderReport)({
+                templatePath: (0, node_path_1.resolve)(__dirname, "theme", "layouts", "detail-layout.html"),
+                outputPath: reportOutputPath,
+                reportData: resultWithAnalysis,
+            });
+            log(`HTML report written to:\n${reportOutputPath}`);
+        }
+        if (result.exitCode !== 0 && !quiet) {
+            console.error(`\n${compilerLabel(result)} ${describeCompilerFailure(result)}.`);
+        }
+        return {
+            result: resultWithAnalysis,
+            files: {
+                outputDir: runOutputDirectory,
+                json: outputPath,
+                ...(reportOutputPath !== undefined ? { html: reportOutputPath } : {}),
+                ...(traceAnalysisFile !== undefined ? { traceAnalysis: traceAnalysisFile } : {}),
+            },
+        };
+    }
+    finally {
+        if (adapter.teardown) {
+            try {
+                await adapter.teardown(ctx);
+            }
+            catch (error) {
+                // Printed even when quiet: there is no other place to report
+                // it, and it must not hide the run's own result or error.
+                console.warn(`Warning: the "${adapter.name}" compiler adapter's teardown failed: ` +
+                    `${error?.message ?? String(error)}`);
+            }
+        }
+        // The run did not get as far as a report: do not leave an empty run
+        // folder behind. A folder with files in it (a partial trace) stays.
+        if (!reportWritten) {
+            await (0, promises_1.rmdir)(runOutputDirectory).catch(() => undefined);
+        }
+    }
+}

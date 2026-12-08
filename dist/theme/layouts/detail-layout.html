@@ -430,6 +430,8 @@
 
     <!-- SLOT_BELOW_HEADER: notice shown when tsc exited unsuccessfully -->
     <section id="compileFailureNotice" class="mb-6 hidden pb-card pb-card--bad" role="alert" style="background: rgba(215,0,51,.08);"></section>
+    <!-- notice listing the run's warnings (report.warnings): the compiler adapter's, and a skipped trace analysis -->
+    <section id="adapterWarnings" class="mb-6 hidden pb-card pb-card--mid" role="status"></section>
 
     <!-- SLOT_SUMMARY: summary-cards-toned.html -->
     <section id="summaryCards" class="grid grid-cols-2 gap-2 xl:grid-cols-4"></section>
@@ -507,7 +509,7 @@
                 <div class="flex items-center justify-between gap-4">
                     <div>
                         <h2 style="font-size: var(--pb-font-size-h2); font-weight: var(--pb-font-weight-bold); color: var(--pb-text-inverse);">All metrics</h2>
-                        <p class="pb-card-hint mt-1">Raw values captured from <code class="pb-mono">tsc --<span id="modeCliFlag"></span></code>.</p>
+                        <p class="pb-card-hint mt-1">Raw values captured from <code id="metricsSource" class="pb-mono">tsc --extendedDiagnostics</code>.</p>
                     </div>
                     <span class="pb-badge pb-badge--info">Expand</span>
                 </div>
@@ -694,6 +696,24 @@ function mountPlot(containerId, plot) {
   wrap.className = "pb-plot-root";
   wrap.append(plot);
   el.appendChild(wrap);
+}
+
+// The "Command" row of a report's run metadata: the command without the
+// executable. Plain path arguments are shortened to their last segment;
+// flags such as --cpu-prof-dir=/a/b are kept whole. Any other argument
+// longer than COMMAND_ARGUMENT_MAX characters (an adapter may pass a JSON
+// string) is cut with an ellipsis. The JSON report keeps the full command.
+const COMMAND_ARGUMENT_MAX = 60;
+
+function commandLineLabel(command) {
+  return (Array.isArray(command) ? command : []).slice(1).map((arg) => {
+    const value = String(arg);
+    if (value.startsWith("-")) return value;
+    if (/[\\/]/.test(value) && !/[\s"'`{}]/.test(value)) {
+      return value.split(/[\\/]/).filter(Boolean).pop() ?? value;
+    }
+    return value.length > COMMAND_ARGUMENT_MAX ? `${value.slice(0, COMMAND_ARGUMENT_MAX - 1)}…` : value;
+  }).join(" ");
 }
 /* SHARED_SCRIPT:END */
 
@@ -885,16 +905,52 @@ function mountPlot(containerId, plot) {
 
     let currentReport = null;
 
-    // The compile errors tsc printed, one line each. Same rule as
+    // What the analyzer's exit code means, from traceAnalysis.status. analyze-trace
+    // exits with 1 when it found no hot spots. Older reports have no status.
+    function traceAnalysisStatusText(traceAnalysis) {
+      const text = { "hot-spots": "hot spots found", "nothing-found": "no hot spots found", "failed": "failed" }[traceAnalysis.status];
+      return text ? ` (${text})` : "";
+    }
+
+    // The compile errors the compiler printed, one line each. Same rule as
     // findCompileErrors() in src/utils/metric-utils.ts.
     function compileErrorLines(report) {
         return `${report.stdout ?? ""}\n${report.stderr ?? ""}`
             .split(/\r?\n/)
             .map(line => line.replace(/\u001b\[[0-9;]*m/g, "").trimEnd())
-            .filter(line => /^(?:\S.*?(?:\(\d+,\d+\): |:\d+:\d+ - ))?error TS\d+:/.test(line));
+            .filter(line => /^(?:\S.*?(?:\(\d+,\d+\): |:\d+:\d+ - ))?error [A-Z]+\d+:/.test(line));
+    }
+
+    // The compiler and mode that produced the metrics, e.g. "tsc --extendedDiagnostics".
+    // Reports without `compiler` (schema version 1) come from tsc.
+    function metricsSourceCommand(report) {
+        return `${report.compiler ?? "tsc"} --${report.mode}`;
     }
 
     // "exited with code 2 (3 compile errors)", or null when tsc succeeded.
+    // Reports without `compiler` (schema version 1) come from tsc.
+    function compilerLabel(report) {
+        return !report.compiler || report.compiler === "tsc" ? "TypeScript" : report.compiler;
+    }
+
+    function renderAdapterWarnings(report) {
+        const section = document.querySelector("#adapterWarnings");
+        const warnings = Array.isArray(report.warnings) ? report.warnings : [];
+        if (warnings.length === 0) {
+            section.classList.add("hidden");
+            section.replaceChildren();
+            return;
+        }
+        section.innerHTML = `
+          <div class="flex flex-wrap items-center gap-3">
+            <span class="pb-badge pb-badge--warn">Warning${warnings.length === 1 ? "" : "s"}</span>
+            <h2 style="font-size: var(--pb-font-size-h2); font-weight: var(--pb-font-weight-bold); color: var(--pb-text-inverse);">${escapeHtml(`This run reported ${warnings.length === 1 ? "a problem" : `${warnings.length} problems`}`)}</h2>
+          </div>
+          <ul class="mt-3 list-disc pl-5 text-sm leading-6" style="color: var(--pb-text-inverse);">${warnings.map(warning => `<li>${escapeHtml(warning)}</li>`).join("")}</ul>
+        `;
+        section.classList.remove("hidden");
+    }
+
     function compileFailureSummary(report) {
         if (report.exitCode === 0) return null;
         const outcome = typeof report.exitCode === "number"
@@ -940,7 +996,7 @@ function mountPlot(containerId, plot) {
         notice.innerHTML = `
           <div class="flex flex-wrap items-center gap-3">
             <span class="pb-badge pb-badge--bad">Compile failed</span>
-            <h2 style="font-size: var(--pb-font-size-h2); font-weight: var(--pb-font-weight-bold); color: var(--pb-text-inverse);">TypeScript ${escapeHtml(summary)}</h2>
+            <h2 style="font-size: var(--pb-font-size-h2); font-weight: var(--pb-font-weight-bold); color: var(--pb-text-inverse);">${escapeHtml(`${compilerLabel(report)} ${summary}`)}</h2>
           </div>
           <p class="mt-2 text-sm leading-6" style="color: var(--pb-text-inverse);">The timings in this report come from a failing compile. Code that does not resolve is checked as <code class="pb-mono">any</code> and emit may be skipped, so the numbers can differ from a working build. Fix the errors and re-run before comparing results.</p>
           ${shown.length > 0 ? `<pre class="mt-3 overflow-x-auto rounded-xl p-3 text-xs leading-6" style="border: 1px solid var(--pb-panel-border); background: rgba(0,0,0,.25); color: var(--pb-text-inverse);">${shown.map(escapeHtml).join("\n")}</pre>` : ""}
@@ -1107,10 +1163,11 @@ function mountPlot(containerId, plot) {
         document.querySelector("#pageTitle").textContent = `TypeScript Performance Report — ${report.targetName}`;
         document.querySelector("#modeEyebrow").textContent = report.mode;
         document.querySelector("#targetNameLabel").textContent = report.targetName;
-        document.querySelector("#modeCliFlag").textContent = report.mode;
+        document.querySelector("#metricsSource").textContent = metricsSourceCommand(report);
         const failureSummary = compileFailureSummary(report);
         document.querySelector("#runKindLabel").textContent = failureSummary ? "a compiler run that failed" : "one clean compiler run";
         renderCompileFailureNotice(report);
+        renderAdapterWarnings(report);
 
         const cards = [
             {label: "Wall duration", value: `${report.durationMs.toFixed(1)} ms`, hint: "Process start to finish", tone: "info"},
@@ -1158,11 +1215,13 @@ function mountPlot(containerId, plot) {
         const generated = new Date(report.generatedAt);
         const metadata = [
             ["Target", report.targetName],
+            ...(report.note ? [["Note", report.note]] : []),
             ["Mode", report.mode],
+            ["Compiler", report.compiler ?? "tsc"],
             ["Exit code", String(report.exitCode)],
             ["Generated", generated.toLocaleString()],
             ["Working directory", report.cwd],
-            ["Command", report.command.slice(1).map(x => x.includes("/") ? x.split("/").pop() : x).join(" ")]
+            ["Command", commandLineLabel(report.command)]
         ];
         document.querySelector("#metadata").innerHTML = metadata.map(([key, value]) => `
           <div>
@@ -1177,7 +1236,7 @@ function mountPlot(containerId, plot) {
             const traceOutput = document.querySelector("#traceAnalysisOutput");
 
             traceSection.classList.remove("hidden");
-            traceMeta.textContent = `Command: ${(traceAnalysis.command || []).join(" ")} | Exit: ${traceAnalysis.exitCode ?? "n/a"}${traceAnalysis.outputFile ? ` | Saved: ${traceAnalysis.outputFile}` : ""}`;
+            traceMeta.textContent = `Command: ${(traceAnalysis.command || []).join(" ")} | Exit: ${traceAnalysis.exitCode ?? "n/a"}${traceAnalysisStatusText(traceAnalysis)}${traceAnalysis.outputFile ? ` | Saved: ${traceAnalysis.outputFile}` : ""}`;
             traceOutput.textContent = traceAnalysis.error
                 ? `Error: ${traceAnalysis.error}`
                 : (traceAnalysis.output || "(No analyze-trace output)");
@@ -1194,7 +1253,7 @@ function mountPlot(containerId, plot) {
 
         document.querySelector("#footerTimestamp").textContent = generated.toLocaleString();
         document.querySelector("#copyButton").onclick = async event => {
-            const summary = `${report.targetName}: ${report.durationMs.toFixed(1)} ms wall, ${((m.totalTime?.value ?? 0) * 1000).toFixed(0)} ms compiler, ${((m.checkTime?.value ?? 0) * 1000).toFixed(0)} ms check, ${((m.memoryUsed?.value ?? 0) / 1024).toFixed(1)} MiB, ${m.files?.value ?? 0} files.${failureSummary ? ` Compile failed: TypeScript ${failureSummary}.` : ""}`;
+            const summary = `${report.targetName}: ${report.durationMs.toFixed(1)} ms wall, ${((m.totalTime?.value ?? 0) * 1000).toFixed(0)} ms compiler, ${((m.checkTime?.value ?? 0) * 1000).toFixed(0)} ms check, ${((m.memoryUsed?.value ?? 0) / 1024).toFixed(1)} MiB, ${m.files?.value ?? 0} files.${failureSummary ? ` Compile failed: ${compilerLabel(report)} ${failureSummary}.` : ""}`;
             await navigator.clipboard.writeText(summary);
             const button = event.currentTarget;
             const original = button.textContent;

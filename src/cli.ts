@@ -6,6 +6,8 @@ import { runAggregateCli } from "./aggregate-reports";
 import { runCompareCli } from "./compare-reports";
 import { runListProjectsCli } from "./list-projects";
 import { runFixTsconfigCli } from "./fix-tsconfig-cli";
+import { runSweepCli } from "./sweep";
+import { exitWithCliError } from "./usage-error";
 
 function printMainUsage(): void {
     console.log(`
@@ -16,6 +18,7 @@ Commands:
   diagnostics      Run TypeScript compiler diagnostics on one or more project folders (supports glob patterns)
   aggregate        Collect and aggregate diagnostics JSON reports into one JSON file
   compare          Compare multiple diagnostic runs for a project over time (HTML report)
+  sweep            Compile once per compiler-option variant and compare each against a baseline
   fix-tsconfig     Audit and apply tsconfig performance fixes
   list             List all project paths from root tsconfig.json references
 
@@ -41,6 +44,8 @@ async function main(): Promise<void> {
         await runAggregateCli(args.slice(1));
     } else if (command === "compare") {
         await runCompareCli(args.slice(1));
+    } else if (command === "sweep") {
+        await runSweepCli(args.slice(1));
     } else if (command === "fix-tsconfig") {
         await runFixTsconfigCli(args.slice(1));
     } else if (command === "list") {
@@ -52,7 +57,4 @@ async function main(): Promise<void> {
     }
 }
 
-main().catch((error) => {
-    console.error("Unhandled error:", error);
-    process.exit(1);
-});
+main().catch(exitWithCliError);

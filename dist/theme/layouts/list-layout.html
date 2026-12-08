@@ -413,7 +413,7 @@
       <div class="pb-eyebrow"><span class="pb-eyebrow-tag">TypeScript Compiler</span><span class="pb-eyebrow-note">extended diagnostics · aggregate</span></div>
       <h1 class="pb-h1">TypeScript Extended Diagnostics</h1>
       <p class="pb-subtitle">
-        Observable Plot dashboard for <code class="pb-mono">tsc -b --extendedDiagnostics</code> runs across workspace solution tsconfigs.
+        Observable Plot dashboard for <code id="runCommands" class="pb-mono">tsc --extendedDiagnostics</code> runs across workspace solution tsconfigs.
       </p>
     </div>
     <div class="pb-no-print pb-actions">
@@ -544,7 +544,7 @@
           <div class="flex items-center justify-between gap-4">
             <div>
               <h3 style="font-size: var(--pb-font-size-h2); font-weight: var(--pb-font-weight-bold); color: var(--pb-text-inverse);">All metrics</h3>
-              <p class="pb-card-hint mt-1">Raw values captured from <code class="pb-mono">tsc --<span id="detailModeCliFlag"></span></code>.</p>
+              <p class="pb-card-hint mt-1">Raw values captured from <code id="detailMetricsSource" class="pb-mono">tsc --extendedDiagnostics</code>.</p>
             </div>
             <span class="pb-badge pb-badge--info">Expand</span>
           </div>
@@ -731,6 +731,24 @@ function mountPlot(containerId, plot) {
   wrap.className = "pb-plot-root";
   wrap.append(plot);
   el.appendChild(wrap);
+}
+
+// The "Command" row of a report's run metadata: the command without the
+// executable. Plain path arguments are shortened to their last segment;
+// flags such as --cpu-prof-dir=/a/b are kept whole. Any other argument
+// longer than COMMAND_ARGUMENT_MAX characters (an adapter may pass a JSON
+// string) is cut with an ellipsis. The JSON report keeps the full command.
+const COMMAND_ARGUMENT_MAX = 60;
+
+function commandLineLabel(command) {
+  return (Array.isArray(command) ? command : []).slice(1).map((arg) => {
+    const value = String(arg);
+    if (value.startsWith("-")) return value;
+    if (/[\\/]/.test(value) && !/[\s"'`{}]/.test(value)) {
+      return value.split(/[\\/]/).filter(Boolean).pop() ?? value;
+    }
+    return value.length > COMMAND_ARGUMENT_MAX ? `${value.slice(0, COMMAND_ARGUMENT_MAX - 1)}…` : value;
+  }).join(" ");
 }
 /* SHARED_SCRIPT:END */
 
@@ -4805,6 +4823,13 @@ function renderDetailTimingChart(report) {
   document.getElementById("detailTimingPlot").replaceChildren(timingPlot);
 }
 
+// What the analyzer's exit code means, from traceAnalysis.status. analyze-trace
+// exits with 1 when it found no hot spots. Older reports have no status.
+function traceAnalysisStatusText(traceAnalysis) {
+  const text = { "hot-spots": "hot spots found", "nothing-found": "no hot spots found", "failed": "failed" }[traceAnalysis.status];
+  return text ? ` (${text})` : "";
+}
+
 function renderDetailReport(report) {
   const m = report.metrics;
   const traceAnalysis = report.traceAnalysis;
@@ -4812,7 +4837,7 @@ function renderDetailReport(report) {
   const checkShare = (m.checkTime?.value ?? 0) / (m.totalTime?.value ?? 0.001);
   const compilerVsWall = ((m.totalTime?.value ?? 0) * 1000) / (report.durationMs || 1);
 
-  document.getElementById("detailModeCliFlag").textContent = report.mode;
+  document.getElementById("detailMetricsSource").textContent = metricsSourceCommand(report);
 
   const cards = [
     { label: "Wall duration", value: `${(report.durationMs ?? 0).toFixed(1)} ms`, hint: "Process start to finish", tone: "info" },
@@ -4883,10 +4908,11 @@ function renderDetailReport(report) {
   const metadata = [
     ["Target", report.targetName],
     ["Mode", report.mode],
+    ["Compiler", report.compiler ?? "tsc"],
     ["Exit code", String(report.exitCode)],
     ["Generated", generated.toLocaleString()],
     ["Working directory", report.cwd],
-    ["Command", (report.command ?? []).slice(1).map((x) => x.includes("/") ? x.split("/").pop() : x).join(" ")]
+    ["Command", commandLineLabel(report.command)]
   ];
   document.getElementById("detailMetadata").innerHTML = metadata.map(([key, value]) => `
     <div>
@@ -4898,7 +4924,7 @@ function renderDetailReport(report) {
   const traceSection = document.getElementById("detailTraceAnalysisSection");
   if (traceAnalysis) {
     traceSection.classList.remove("hidden");
-    document.getElementById("detailTraceAnalysisMeta").textContent = `Command: ${(traceAnalysis.command || []).join(" ")} | Exit: ${traceAnalysis.exitCode ?? "n/a"}${traceAnalysis.outputFile ? ` | Saved: ${traceAnalysis.outputFile}` : ""}`;
+    document.getElementById("detailTraceAnalysisMeta").textContent = `Command: ${(traceAnalysis.command || []).join(" ")} | Exit: ${traceAnalysis.exitCode ?? "n/a"}${traceAnalysisStatusText(traceAnalysis)}${traceAnalysis.outputFile ? ` | Saved: ${traceAnalysis.outputFile}` : ""}`;
     document.getElementById("detailTraceAnalysisOutput").textContent = traceAnalysis.error
       ? `Error: ${traceAnalysis.error}`
       : (traceAnalysis.output || "(No analyze-trace output)");
@@ -4914,25 +4940,79 @@ function renderDetailReport(report) {
     </table>`;
 }
 
-function reportLabel(report, name = report.targetName) {
-  return `${name}${report.project ? `/${report.project}` : ""}`;
+// The compiler and mode that produced a report's metrics, e.g.
+// "tsc --extendedDiagnostics". Reports without `compiler` (schema version 1)
+// come from tsc.
+function metricsSourceCommand(report) {
+  return `${report.compiler ?? "tsc"} --${report.mode}`;
 }
 
-// One distinct label per report. Projects in different folders can share a
-// targetName (apps/web and libs/web are both "web"), so labels that collide
-// get as many trailing targetRoot folders as it takes to tell them apart.
-function reportLabels(reports) {
-  const labels = reports.map((report) => reportLabel(report));
+// Every distinct compiler and mode in the aggregate, for the page subtitle.
+function runCommandsLabel(reports) {
+  return [...new Set(reports.map(metricsSourceCommand))].join(", ");
+}
+
+function reportLabel(report, name = report.targetName) {
+  return `${name}${report.project ? `/${projectLabel(report)}` : ""}`;
+}
+
+// The -p tsconfig as given, or relative to the target root when it was given
+// as an absolute path (POSIX or Windows).
+function projectLabel(report) {
+  const project = String(report.project ?? "");
+  const isAbsolutePath = (value) => /^([\\/]|[A-Za-z]:[\\/])/.test(value);
+  if (!isAbsolutePath(project) || !report.targetRoot) return project;
+  const windows = /^[A-Za-z]:/.test(project);
+  const parts = (value) => String(value).split(/[\\/]+/).filter(Boolean)
+    .map((part) => (windows ? part.toLowerCase() : part));
+  const from = parts(report.targetRoot);
+  const toOriginal = project.split(/[\\/]+/).filter(Boolean);
+  const to = parts(project);
+  let common = 0;
+  while (common < from.length && common < to.length && from[common] === to[common]) common++;
+  const label = [...from.slice(common).map(() => ".."), ...toOriginal.slice(common)].join("/");
+  return label || project;
+}
+
+// Whether the report was given a name with --name. Reports say so in
+// nameSource. Older reports do not; without --name their name is the
+// target root's folder name, so any other name counts as given.
+function hasExplicitName(report) {
+  if (report.nameSource !== undefined) return report.nameSource === "option";
+  const folder = String(report.targetRoot ?? "").split(/[\\/]+/).filter(Boolean).pop();
+  return Boolean(folder) && report.targetName !== folder;
+}
+
+// Indexes of the entries in labels that occur more than once, by label.
+function repeatedLabelGroups(labels) {
   const groups = new Map();
   labels.forEach((label, index) => groups.set(label, [...(groups.get(label) ?? []), index]));
+  return [...groups.values()].filter((indexes) => indexes.length > 1);
+}
 
-  for (const indexes of groups.values()) {
-    if (indexes.length < 2) continue;
+// One distinct label per report, by the same rules as the aggregate console
+// table. A name given with --name is shown alone; its -p tsconfig is added
+// only when two reports would otherwise look the same. Projects in different
+// folders can share a targetName (apps/web and libs/web are both "web"), so
+// labels that still collide get as many trailing targetRoot folders as it
+// takes to tell them apart: in place of the name when it is the folder name,
+// in brackets after an explicit name.
+function reportLabels(reports) {
+  const labels = reports.map((report) => (hasExplicitName(report) ? String(report.targetName) : reportLabel(report)));
+  for (const index of repeatedLabelGroups(labels).flat()) {
+    if (hasExplicitName(reports[index])) labels[index] = reportLabel(reports[index]);
+  }
+
+  for (const indexes of repeatedLabelGroups(labels)) {
     const folders = indexes.map((index) => String(reports[index].targetRoot ?? "").split(/[\\/]+/).filter(Boolean));
     const maxDepth = Math.max(...folders.map((parts) => parts.length));
     for (let depth = 2; depth <= maxDepth; depth++) {
-      const candidates = indexes.map((index, i) =>
-        reportLabel(reports[index], folders[i].length ? folders[i].slice(-depth).join("/") : reports[index].targetName));
+      const candidates = indexes.map((index, i) => {
+        const report = reports[index];
+        if (!folders[i].length) return labels[index];
+        const location = folders[i].slice(-depth).join("/");
+        return hasExplicitName(report) ? `${reportLabel(report)} (${location})` : reportLabel(report, location);
+      });
       if (new Set(candidates).size === candidates.length) {
         indexes.forEach((index, i) => { labels[index] = candidates[i]; });
         break;
@@ -4967,6 +5047,7 @@ function populateReportDetailSelect(reports) {
 
 function loadReportDetail(reports) {
   currentDetailReports = Array.isArray(reports) ? reports : [];
+  if (currentDetailReports.length) document.getElementById("runCommands").textContent = runCommandsLabel(currentDetailReports);
   if (currentDetailReports.length) populateReportDetailSelect(currentDetailReports);
 }
 
