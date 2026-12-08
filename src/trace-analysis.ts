@@ -145,7 +145,7 @@ export function compilerCrashed(output: { exitCode: number | null; signal: NodeJ
     return output.signal !== null || output.exitCode === null || output.exitCode > 128;
 }
 
-/** The warning for a run with `--trace` whose compiler crashed; `outcome` is e.g. "ngc was terminated by SIGABRT". */
+/** The warning for a run with `--trace` whose compiler crashed; `outcome` is e.g. "TypeScript was terminated by SIGABRT". */
 export function incompleteTraceWarning(outcome: string): string {
     return `Trace analysis skipped: ${outcome}, so the trace is incomplete.`;
 }
