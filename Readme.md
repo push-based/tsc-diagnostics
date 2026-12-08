@@ -85,6 +85,16 @@ npm install --save-dev github:push-based/tsc-diagnostics#<commit>   # an exact c
 
 With pnpm, use the same specifier. With yarn, use `@push-based/tsc-diagnostics@github:push-based/tsc-diagnostics`.
 
+### Upgrading from 1.0.0
+
+Existing commands and options keep working. Check these points after the upgrade:
+
+- **TypeScript is a peer dependency.** 1.0.0 brought its own TypeScript 5. From 1.1.0 the tool uses the TypeScript in your workspace. npm and pnpm install one when it is missing; with Yarn, add `typescript` yourself. See [TypeScript versions](#typescript-versions).
+- **`--trace` no longer downloads the analyzer.** Install `@typescript/analyze-trace`, or pass `--allow-npx` to download it with `npx` as before. Without either, the trace is written and the analysis is skipped with a warning. See [Trace analysis](#trace-analysis).
+- **Reports have `"schemaVersion": 2`** and a `compiler` field. `aggregate` and `compare` still read reports written by 1.0.0. A script of your own that checks for `schemaVersion === 1` needs a change.
+- **Console output.** The line `TypeScript CLI:` is now `Compiler:` and `Compiler CLI:`. Usage errors, such as an unknown flag, print one message without `Unhandled error:` and a stack trace.
+- **Run folders.** A run that starts in the same second as an earlier run into the same place gets a folder name with a suffix (`_2`, `_3`) instead of sharing the folder.
+
 ## Commands
 
 ```
