@@ -64,6 +64,6 @@ export declare function compilerCrashed(output: {
     exitCode: number | null;
     signal: NodeJS.Signals | null;
 }): boolean;
-/** The warning for a run with `--trace` whose compiler crashed; `outcome` is e.g. "ngc was terminated by SIGABRT". */
+/** The warning for a run with `--trace` whose compiler crashed; `outcome` is e.g. "TypeScript was terminated by SIGABRT". */
 export declare function incompleteTraceWarning(outcome: string): string;
 export declare function runTraceAnalysis(invocation: TraceAnalyzerInvocation, echo?: boolean): Promise<TraceAnalysisResult>;
