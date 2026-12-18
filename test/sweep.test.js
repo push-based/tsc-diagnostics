@@ -543,6 +543,56 @@ describe("sweep temporary tsconfig", () => {
         });
     });
 
+    test("without the TypeScript API, several extended files that share a base each count in full", () => {
+        // first and second both extend common; first unsets what common sets.
+        ws.write("diamond/common.json", JSON.stringify({
+            compilerOptions: { module: "amd", outFile: "bundle/app.js", declarationDir: "types", types: [] },
+        }));
+        ws.write("diamond/first.json", JSON.stringify({
+            extends: "./common.json",
+            compilerOptions: { outFile: null, declarationDir: null },
+        }));
+        ws.write("diamond/second.json", JSON.stringify({ extends: "./common.json" }));
+        ws.write("diamond/src/index.ts", "export const value = 1;\n");
+        const emit = path.join(runDirectory, "out", "emit");
+        const cases = [
+            // The later file wins: second brings common's settings back.
+            { order: ["./first.json", "./second.json"], set: true },
+            // And here first unsets them again.
+            { order: ["./second.json", "./first.json"], set: false },
+        ];
+
+        for (const { order, set } of cases) {
+            const configPath = path.join(ws.root, "diamond", "tsconfig.json");
+            ws.write("diamond/tsconfig.json", JSON.stringify({ extends: order, include: ["src"] }));
+
+            // What the compiler itself reads from these files.
+            const { options } = readInfo(configPath);
+            assert.equal(options.outFile !== undefined, set, `the compiler, ${order.join(" then ")}`);
+            assert.equal(options.declarationDir !== undefined, set, `the compiler, ${order.join(" then ")}`);
+
+            const withoutApi = readTargetConfig(configPath, { problem: "no TypeScript package found" });
+            assert.deepEqual(
+                buildRunConfig(withoutApi, {}, { runDirectory }, false),
+                set
+                    ? {
+                        compilerOptions: { outDir: emit, declarationDir: null, tsBuildInfoFile: null, outFile: path.join(emit, "bundle.js") },
+                        exclude: [path.join(ws.root, "diamond", "types")],
+                    }
+                    : { compilerOptions: { outDir: emit, declarationDir: null, tsBuildInfoFile: null } },
+                order.join(" then "),
+            );
+        }
+    });
+
+    test("an extends cycle does not hang the reading without the TypeScript API", () => {
+        ws.write("cycle/a.json", JSON.stringify({ extends: "./b.json", compilerOptions: { outDir: "dist" } }));
+        ws.write("cycle/b.json", JSON.stringify({ extends: "./a.json" }));
+        const info = readTargetConfig(path.join(ws.root, "cycle", "a.json"), { problem: "no TypeScript package found" });
+
+        assert.deepEqual(info.rawOutput, { outDir: path.join(ws.root, "cycle", "dist") });
+    });
+
     test("on TypeScript 6 and later, a missing rootDir is set to the file system root", () => {
         const info = readInfo(appConfig);
         const root = path.parse(appRoot).root;
