@@ -59,8 +59,12 @@ export interface RunSweepResult {
 /**
  * The first of the arguments after `--` that a sweep cannot accept: one of
  * `OWN_COMPILER_OPTIONS` (tsc takes one or two dashes and any case), or a
- * response file (`@file`), whose content is not checked. An `@...` right
- * after an option is taken as that option's value (`--types @scope/name`).
+ * response file (`@file`), whose content is not checked.
+ *
+ * An argument that starts with "@" is a response file wherever the compiler
+ * does not read it as an option's value, so also after a boolean option
+ * (`--listFiles @file`). It is accepted only as the value of one of
+ * `PACKAGE_NAME_OPTIONS` (`--types @scope/name`).
  */
 export declare function findRejectedExtraArgument(extraArgs: readonly string[]): string | undefined;
 /**

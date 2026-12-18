@@ -41,19 +41,33 @@ const OWN_COMPILER_OPTIONS = new Set([
     "tsbuildinfofile",
 ]);
 /**
+ * Compiler options whose value can be a scoped package name, in the same
+ * form as `OWN_COMPILER_OPTIONS`. The compiler reads the argument after one
+ * of these as its value, also when it starts with "@".
+ */
+const PACKAGE_NAME_OPTIONS = new Set(["types", "jsximportsource", "customconditions"]);
+/** A compiler option's name as the compiler compares it, or undefined for another argument. */
+function compilerOptionName(argument) {
+    return argument.startsWith("-") ? argument.replace(/^--?/, "").split("=")[0].toLowerCase() : undefined;
+}
+/**
  * The first of the arguments after `--` that a sweep cannot accept: one of
  * `OWN_COMPILER_OPTIONS` (tsc takes one or two dashes and any case), or a
- * response file (`@file`), whose content is not checked. An `@...` right
- * after an option is taken as that option's value (`--types @scope/name`).
+ * response file (`@file`), whose content is not checked.
+ *
+ * An argument that starts with "@" is a response file wherever the compiler
+ * does not read it as an option's value, so also after a boolean option
+ * (`--listFiles @file`). It is accepted only as the value of one of
+ * `PACKAGE_NAME_OPTIONS` (`--types @scope/name`).
  */
 function findRejectedExtraArgument(extraArgs) {
     return extraArgs.find((argument, index) => {
-        if (argument.startsWith("@"))
-            return index === 0 || !extraArgs[index - 1].startsWith("-");
-        if (!argument.startsWith("-"))
-            return false;
-        const name = argument.replace(/^--?/, "").split("=")[0].toLowerCase();
-        return OWN_COMPILER_OPTIONS.has(name);
+        if (argument.startsWith("@")) {
+            const before = index > 0 ? compilerOptionName(extraArgs[index - 1]) : undefined;
+            return before === undefined || !PACKAGE_NAME_OPTIONS.has(before);
+        }
+        const name = compilerOptionName(argument);
+        return name !== undefined && OWN_COMPILER_OPTIONS.has(name);
     });
 }
 /** Temporary files of running sweeps, removed on SIGINT/SIGTERM. */
