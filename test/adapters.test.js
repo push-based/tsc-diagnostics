@@ -488,6 +488,49 @@ describe("adapter capabilities and flags", () => {
         assert.equal(report.metrics.files.value, 7);
     });
 
+    test("an ES module adapter package that only exports the import condition is found", () => {
+        // require.resolve() fails for it (ERR_PACKAGE_PATH_NOT_EXPORTED); import() loads it.
+        ws.write("node_modules/@push-based/tsc-diagnostics-esm-only/package.json", JSON.stringify({
+            name: "@push-based/tsc-diagnostics-esm-only",
+            version: "0.0.0",
+            type: "module",
+            exports: { ".": { import: "./lib/index.js" }, "./features/*": { import: "./lib/features/*.js" } },
+        }));
+        const adapterSource = (name, files) => [
+            "export default {",
+            `    name: "${name}",`,
+            "    supportsBuild: false,",
+            "    supportsTrace: false,",
+            `    run: async () => ({ command: ['${name}'], exitCode: 0, signal: null, stdout: 'Files:   ${files}\\n', stderr: '' }),`,
+            "};",
+        ].join("\n");
+        ws.write("node_modules/@push-based/tsc-diagnostics-esm-only/lib/index.js", adapterSource("esm-only", 9));
+        ws.write("node_modules/@push-based/tsc-diagnostics-esm-only/lib/features/other.js", adapterSource("esm-feature", 11));
+
+        const outputDir = freshOutputDir("esm-only");
+        const result = ws.diagnostics("packages/app", "--compiler", "esm-only", "--output-dir", outputDir);
+        assert.equal(result.status, 0, result.output);
+        const report = readJson(onlyReport(outputDir));
+        assert.equal(report.compiler, "esm-only");
+        assert.equal(report.metrics.files.value, 9);
+
+        // A subpath that the package exports through a pattern.
+        const featureDir = freshOutputDir("esm-feature");
+        const feature = ws.diagnostics(
+            "packages/app",
+            "--compiler", "@push-based/tsc-diagnostics-esm-only/features/other",
+            "--output-dir", featureDir,
+        );
+        assert.equal(feature.status, 0, feature.output);
+        assert.equal(readJson(onlyReport(featureDir)).compiler, "esm-feature");
+
+        // A subpath that is not exported is still reported as such.
+        const missing = ws.diagnostics("packages/app", "--compiler", "@push-based/tsc-diagnostics-esm-only/internal");
+        assert.equal(missing.status, 1);
+        assert.match(missing.output, /Could not find the compiler adapter/);
+        assert.match(missing.output, /is not defined by "exports"/);
+    });
+
     test("an adapter with both run and resolveCli is rejected", () => {
         const result = ws.diagnostics("packages/app", "--compiler", path.join(fixtures, "both-modes.cjs"));
         assert.equal(result.status, 1);
