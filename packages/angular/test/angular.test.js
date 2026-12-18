@@ -133,6 +133,28 @@ describe("diagnostics --compiler <angular adapter>", () => {
         assert.deepEqual(leftoverEmitDirs(), []);
     });
 
+    test("every output option of the compile points into the temp folder", async () => {
+        const { redirectEmitOptions } = await import(pathToFileURL(join(packageRoot, "dist", "runner-arguments.js")).href);
+        const emitDir = join(scratch, "emit");
+
+        // A bundle (module amd or system with outFile) has its own destination; outDir does not move it.
+        const bundle = { module: 2, outDir: "dist", outFile: "dist/bundle.js", declarationDir: "types", incremental: true };
+        redirectEmitOptions(bundle, emitDir);
+        assert.deepEqual(bundle, {
+            module: 2,
+            outDir: emitDir,
+            outFile: join(emitDir, "bundle.js"),
+            declarationDir: join(emitDir, "declarations"),
+            incremental: true,
+            tsBuildInfoFile: join(emitDir, "tsconfig.tsbuildinfo"),
+        });
+
+        // Options the project does not use are not added.
+        const plain = { outDir: "dist" };
+        redirectEmitOptions(plain, emitDir);
+        assert.deepEqual(plain, { outDir: emitDir });
+    });
+
     test("--no-emit gives an emit time of 0 and creates no temp folder", () => {
         const run = diagnostics(["--mode", "extendedDiagnostics", "--no-emit"]);
 

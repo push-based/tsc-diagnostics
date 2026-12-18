@@ -12,7 +12,7 @@ import { extname, join } from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 
-import type { RunnerArguments } from "./runner-arguments.js";
+import { redirectEmitOptions, type RunnerArguments } from "./runner-arguments.js";
 
 // Only what this runner uses, so it compiles against any TypeScript and
 // compiler-cli version. `performance` and `tracing` are TypeScript internals.
@@ -383,9 +383,7 @@ async function main(): Promise<void> {
     } else if (args.emitDir) {
         // Emit for real, so the timings include Angular's code generation,
         // but never into the project's output folders or incremental cache.
-        options.outDir = args.emitDir;
-        if (options.declarationDir !== undefined) options.declarationDir = join(args.emitDir, "declarations");
-        if (options.incremental || options.composite) options.tsBuildInfoFile = join(args.emitDir, "tsconfig.tsbuildinfo");
+        redirectEmitOptions(options, args.emitDir);
     }
 
     const warnings: string[] = [];
