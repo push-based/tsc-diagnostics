@@ -269,20 +269,26 @@ describe("sweep command", () => {
     });
 
     test("arguments after -- that would replace the tsconfig or move the output are rejected", () => {
+        // A response file could set any of these options, so it is rejected
+        // wherever the compiler would read it: on its own and after an
+        // option that takes no value or another kind of value.
+        ws.write("app/arguments.txt", "--outDir hijacked\n");
         const rejected = [
-            ["--project", "tsconfig.json"],
-            ["-p", "tsconfig.json"],
-            ["--outDir", "build"],
-            ["-OUTFILE", "build/bundle.js"],
-            ["--declarationDir=build/types"],
-            ["--noEmit", "--tsBuildInfoFile", "build/app.tsbuildinfo"],
-            ["--build"],
-            ["@arguments.txt"],
+            [["--project", "tsconfig.json"], "--project"],
+            [["-p", "tsconfig.json"], "-p"],
+            [["--outDir", "build"], "--outDir"],
+            [["-OUTFILE", "build/bundle.js"], "-OUTFILE"],
+            [["--declarationDir=build/types"], "--declarationDir=build/types"],
+            [["--noEmit", "--tsBuildInfoFile", "build/app.tsbuildinfo"], "--tsBuildInfoFile"],
+            [["--build"], "--build"],
+            [["@arguments.txt"], "@arguments.txt"],
+            [["--listFiles", "@arguments.txt"], "@arguments.txt"],
+            [["--noEmit", "false", "@arguments.txt"], "@arguments.txt"],
+            [["--types", "@scope/name", "@arguments.txt"], "@arguments.txt"],
         ];
 
-        for (const extraArgs of rejected) {
+        for (const [extraArgs, flag] of rejected) {
             const result = tscSweep("app", "--", ...extraArgs);
-            const flag = extraArgs.find((argument) => argument !== "--noEmit");
 
             assert.equal(result.status, 1, extraArgs.join(" "));
             assert.ok(result.output.includes(`sweep does not accept "${flag}" after --`), result.output);
@@ -291,7 +297,16 @@ describe("sweep command", () => {
         assertProjectUntouched();
 
         const { findRejectedExtraArgument } = require(path.join(dist, "sweep.js"));
-        for (const accepted of [[], ["--noEmit"], ["--listFiles", "--types", "@scope/name"], ["--rootDir", "src"]]) {
+        fs.rmSync(path.join(appRoot, "arguments.txt"));
+        assert.equal(fs.existsSync(path.join(appRoot, "hijacked")), false);
+        const acceptedArguments = [
+            [],
+            ["--noEmit"],
+            ["--listFiles", "--types", "@scope/name"],
+            ["--jsxImportSource", "@scope/jsx", "-customConditions", "@scope/source"],
+            ["--rootDir", "src"],
+        ];
+        for (const accepted of acceptedArguments) {
             assert.equal(findRejectedExtraArgument(accepted), undefined, accepted.join(" "));
         }
     });
