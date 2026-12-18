@@ -268,6 +268,34 @@ describe("sweep command", () => {
         assertProjectUntouched();
     });
 
+    test("arguments after -- that would replace the tsconfig or move the output are rejected", () => {
+        const rejected = [
+            ["--project", "tsconfig.json"],
+            ["-p", "tsconfig.json"],
+            ["--outDir", "build"],
+            ["-OUTFILE", "build/bundle.js"],
+            ["--declarationDir=build/types"],
+            ["--noEmit", "--tsBuildInfoFile", "build/app.tsbuildinfo"],
+            ["--build"],
+            ["@arguments.txt"],
+        ];
+
+        for (const extraArgs of rejected) {
+            const result = tscSweep("app", "--", ...extraArgs);
+            const flag = extraArgs.find((argument) => argument !== "--noEmit");
+
+            assert.equal(result.status, 1, extraArgs.join(" "));
+            assert.ok(result.output.includes(`sweep does not accept "${flag}" after --`), result.output);
+            assertNoStackTrace(result.output);
+        }
+        assertProjectUntouched();
+
+        const { findRejectedExtraArgument } = require(path.join(dist, "sweep.js"));
+        for (const accepted of [[], ["--noEmit"], ["--listFiles", "--types", "@scope/name"], ["--rootDir", "src"]]) {
+            assert.equal(findRejectedExtraArgument(accepted), undefined, accepted.join(" "));
+        }
+    });
+
     test("the warm-up run is not recorded", () => {
         const outputDir = freshOutputDir("warmup");
         const result = sweep(
@@ -455,6 +483,64 @@ describe("sweep temporary tsconfig", () => {
         );
         assert.equal(compilerOptions.incremental, false);
         assert.equal(compilerOptions.tsBuildInfoFile, null);
+    });
+
+    test("a variant that turns incremental off does not keep the target's tsBuildInfoFile", () => {
+        ws.write("incremental/tsconfig.json", JSON.stringify({
+            compilerOptions: { strict: true, incremental: true, tsBuildInfoFile: "build/app.tsbuildinfo", outDir: "build", types: [] },
+            include: ["src"],
+        }));
+        const info = readInfo(path.join(ws.root, "incremental", "tsconfig.json"));
+
+        // The baseline and a variant that says nothing about it: turned off.
+        assert.deepEqual(
+            (({ incremental, tsBuildInfoFile }) => ({ incremental, tsBuildInfoFile }))(buildRunConfig(info, {}, { runDirectory }, false).compilerOptions),
+            { incremental: false, tsBuildInfoFile: null },
+        );
+        // A variant that turns it off itself: the file would be a config error (TS5111).
+        for (const incremental of [false, null]) {
+            const { compilerOptions } = buildRunConfig(info, { incremental }, { runDirectory }, false);
+            assert.equal(compilerOptions.incremental, false);
+            assert.equal(compilerOptions.tsBuildInfoFile, null);
+        }
+        // A variant that turns it on: the file goes to the run folder.
+        assert.equal(
+            buildRunConfig(info, { incremental: true }, { runDirectory }, false).compilerOptions.tsBuildInfoFile,
+            path.join(runDirectory, "build.tsbuildinfo"),
+        );
+    });
+
+    test("without the TypeScript API, the target's output folders stay excluded and its outFile is redirected", () => {
+        // Options come from an extended file, with comments, a path relative
+        // to that file and one relative to the target (${configDir}).
+        ws.write("raw/tsconfig.base.json", [
+            "{",
+            "  // shared",
+            '  "compilerOptions": { "declaration": true, "outDir": "dist", "declarationDir": "${configDir}/types", },',
+            "}",
+        ].join("\n"));
+        ws.write("raw/app/tsconfig.json", JSON.stringify({ extends: "../tsconfig.base.json" }));
+        ws.write("raw/app/tsconfig.excluded.json", JSON.stringify({ extends: "./tsconfig.json", exclude: ["old"] }));
+        ws.write("raw/app/tsconfig.bundle.json", JSON.stringify({
+            extends: ["./tsconfig.json"],
+            compilerOptions: { module: "amd", outDir: null, outFile: "bundle/app.js" },
+        }));
+        const withoutApi = (name) =>
+            readTargetConfig(path.join(ws.root, "raw", "app", name), { problem: "no TypeScript package found" });
+        const emit = path.join(runDirectory, "out", "emit");
+
+        // Moving outDir would make the compiler read the old output; it stays excluded.
+        assert.deepEqual(buildRunConfig(withoutApi("tsconfig.json"), {}, { runDirectory }, false), {
+            compilerOptions: { outDir: emit, declarationDir: null, tsBuildInfoFile: null },
+            exclude: [path.join(ws.root, "raw", "dist"), path.join(ws.root, "raw", "app", "types")],
+        });
+        // The tsconfig has its own exclude: the compiler adds nothing by default, so neither does the sweep.
+        assert.equal(buildRunConfig(withoutApi("tsconfig.excluded.json"), {}, { runDirectory }, false).exclude, undefined);
+        // A bundle: outFile is redirected, the unset outDir is not excluded.
+        assert.deepEqual(buildRunConfig(withoutApi("tsconfig.bundle.json"), {}, { runDirectory }, false), {
+            compilerOptions: { outDir: emit, declarationDir: null, tsBuildInfoFile: null, outFile: path.join(emit, "bundle.js") },
+            exclude: [path.join(ws.root, "raw", "app", "types")],
+        });
     });
 
     test("on TypeScript 6 and later, a missing rootDir is set to the file system root", () => {
@@ -658,6 +744,15 @@ describe("runSweep API", () => {
         for (const variant of DEFAULT_SWEEP_VARIANTS) {
             assert.ok(variant.category === "measure" ? variant.impact : variant.reason, variant.name);
         }
+    });
+
+    test("rejects extra arguments that would move the output", async () => {
+        const { runSweep } = require(path.join(dist, "index.js"));
+        await assert.rejects(
+            runSweep({ targetRoot: appRoot, extraArgs: ["--outDir", "build"], quiet: true }),
+            /sweep does not accept "--outDir" after --/,
+        );
+        assertProjectUntouched();
     });
 
     test("rejects invalid variants", async () => {

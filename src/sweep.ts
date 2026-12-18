@@ -112,6 +112,39 @@ export interface RunSweepResult {
     };
 }
 
+/**
+ * Compiler options a sweep sets itself, in the form the compiler compares
+ * them: lower case, without dashes. Given after `--`, they would replace
+ * the temporary tsconfig or send output into the project.
+ */
+const OWN_COMPILER_OPTIONS = new Set([
+    "p",
+    "project",
+    "b",
+    "build",
+    "outdir",
+    "outfile",
+    "declarationdir",
+    "tsbuildinfofile",
+]);
+
+/**
+ * The first of the arguments after `--` that a sweep cannot accept: one of
+ * `OWN_COMPILER_OPTIONS` (tsc takes one or two dashes and any case), or a
+ * response file (`@file`), whose content is not checked. An `@...` right
+ * after an option is taken as that option's value (`--types @scope/name`).
+ */
+export function findRejectedExtraArgument(extraArgs: readonly string[]): string | undefined {
+    return extraArgs.find((argument, index) => {
+        if (argument.startsWith("@")) return index === 0 || !extraArgs[index - 1].startsWith("-");
+        if (!argument.startsWith("-")) return false;
+
+        const name = argument.replace(/^--?/, "").split("=")[0].toLowerCase();
+
+        return OWN_COMPILER_OPTIONS.has(name);
+    });
+}
+
 /** Temporary files of running sweeps, removed on SIGINT/SIGTERM. */
 const pendingCleanup = new Set<string>();
 
@@ -220,6 +253,16 @@ export async function runSweep(options: RunSweepOptions): Promise<RunSweepResult
         throw new UsageError(
             "sweep does not support --build: a build also compiles the referenced projects, " +
             "into their own output folders. A sweep writes nothing into a project.",
+        );
+    }
+
+    const rejectedArgument = findRejectedExtraArgument(options.extraArgs ?? []);
+
+    if (rejectedArgument !== undefined) {
+        throw new UsageError(
+            `sweep does not accept "${rejectedArgument}" after --: the sweep sets the tsconfig and ` +
+            "the output folders of every run itself, and an argument that changes them would " +
+            "compile another project or write into this one.",
         );
     }
 
