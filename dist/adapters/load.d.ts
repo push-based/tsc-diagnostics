@@ -20,8 +20,10 @@ export declare function validateAdapter(candidate: unknown, source: string): Com
  * 3. `<value>` as a path relative to `cwd` (or absolute).
  *
  * Steps 1 and 2 are skipped for values starting with `.` or absolute paths;
- * step 1 also for scoped package names. Throws an error listing every
- * candidate when none resolves.
+ * step 1 also for scoped package names. A package is resolved as `require()`
+ * resolves it and, when its `exports` has no entry for that, as `import()`
+ * resolves it, so CommonJS, dual and ES-module-only packages all work.
+ * Throws an error listing every candidate when none resolves.
  */
 export declare function resolveAdapterModule(value: string, cwd?: string): string;
 /**

@@ -35,7 +35,7 @@ export interface RunSweepOptions {
     nodeOptions?: string[];
     /** Arguments for the compiler (what follows `--`). */
     extraArgs?: string[];
-    /** Rejected: project references are not inherited through `extends`. */
+    /** Rejected: a build would also compile the referenced projects into their own output folders. */
     build?: boolean;
     /** Default `"html"`: an HTML report per run. `null` writes only JSON reports. */
     reportFormat?: "html" | null;

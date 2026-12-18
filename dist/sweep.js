@@ -117,8 +117,8 @@ async function runSweep(options) {
             console.log(...parts);
     };
     if (options.build) {
-        throw new usage_error_1.UsageError("sweep does not support --build: project references are not inherited " +
-            "through \"extends\", so the temporary tsconfig files would compile something else.");
+        throw new usage_error_1.UsageError("sweep does not support --build: a build also compiles the referenced projects, " +
+            "into their own output folders. A sweep writes nothing into a project.");
     }
     const targetRoot = (0, node_path_1.resolve)(options.targetRoot);
     if (!(0, node_fs_1.existsSync)(targetRoot) || !(0, node_fs_1.statSync)(targetRoot).isDirectory()) {
@@ -157,11 +157,12 @@ async function runSweep(options) {
         : await (0, run_diagnostics_1.createRunDirectory)((0, node_path_1.resolve)(targetRoot, "ts-diagnostics"), `sweep-${(0, run_diagnostics_1.buildDateStamp)(new Date())}`);
     await (0, promises_1.mkdir)(sweepDir, { recursive: true });
     const tempRoot = (0, node_fs_1.mkdtempSync)((0, node_path_1.join)((0, node_os_1.tmpdir)(), "tsd-sweep-"));
+    const sweepId = (0, sweep_tsconfig_1.createSweepId)();
     const untrack = trackSignals();
     pendingCleanup.add(tempRoot);
     const runOne = async (runName, override, folders, outputDir, note) => {
         const config = (0, sweep_tsconfig_1.buildRunConfig)(info, override, folders, !emit);
-        const tempConfig = (0, sweep_tsconfig_1.writeRunConfig)(configPath, runName, config);
+        const tempConfig = (0, sweep_tsconfig_1.writeRunConfig)(configPath, runName, config, sweepId);
         pendingCleanup.add(tempConfig);
         try {
             return await (0, run_diagnostics_1.runDiagnostics)({

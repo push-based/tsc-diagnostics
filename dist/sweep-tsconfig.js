@@ -10,10 +10,10 @@ exports.overrideMatchesTarget = overrideMatchesTarget;
 exports.targetHasNoEmit = targetHasNoEmit;
 exports.buildRunConfig = buildRunConfig;
 exports.slugify = slugify;
+exports.createSweepId = createSweepId;
 exports.writeRunConfig = writeRunConfig;
 exports.removeFile = removeFile;
 exports.readJsonFile = readJsonFile;
-exports.isInside = isInside;
 /**
  * The temporary tsconfig files of `tsc-diagnostics sweep`.
  *
@@ -23,6 +23,7 @@ exports.isInside = isInside;
  * with the TypeScript JavaScript API when it is available (TypeScript 5 and
  * 6), loaded at run time: core never imports `typescript` as a value.
  */
+const node_crypto_1 = require("node:crypto");
 const node_fs_1 = require("node:fs");
 const node_module_1 = require("node:module");
 const node_path_1 = require("node:path");
@@ -87,11 +88,101 @@ function loadTypeScriptForConfig(targetRoot, typescriptPath) {
     }
     return { problem: "no TypeScript package found" };
 }
-/** Reads the target tsconfig's effective options, files and `exclude`. */
+/**
+ * Removes comments and trailing commas from tsconfig text, so `JSON.parse`
+ * can read it. Used only when the TypeScript API is not available.
+ */
+function stripJsonComments(text) {
+    let withoutComments = "";
+    let inString = false;
+    for (let index = 0; index < text.length; index += 1) {
+        const char = text[index];
+        const next = text[index + 1];
+        if (inString) {
+            withoutComments += char;
+            if (char === "\\" && next !== undefined) {
+                withoutComments += next;
+                index += 1;
+            }
+            else if (char === '"') {
+                inString = false;
+            }
+        }
+        else if (char === '"') {
+            inString = true;
+            withoutComments += char;
+        }
+        else if (char === "/" && next === "/") {
+            while (index < text.length && text[index] !== "\n")
+                index += 1;
+            withoutComments += "\n";
+        }
+        else if (char === "/" && next === "*") {
+            const end = text.indexOf("*/", index + 2);
+            index = end === -1 ? text.length : end + 1;
+        }
+        else {
+            withoutComments += char;
+        }
+    }
+    let result = "";
+    inString = false;
+    for (let index = 0; index < withoutComments.length; index += 1) {
+        const char = withoutComments[index];
+        if (inString) {
+            result += char;
+            if (char === "\\" && index + 1 < withoutComments.length) {
+                result += withoutComments[index + 1];
+                index += 1;
+            }
+            else if (char === '"') {
+                inString = false;
+            }
+        }
+        else if (char === "," && /^\s*[}\]]/.test(withoutComments.slice(index + 1))) {
+            // A trailing comma: leave it out.
+        }
+        else {
+            if (char === '"')
+                inString = true;
+            result += char;
+        }
+    }
+    return result;
+}
+/**
+ * The `references` written in the tsconfig file itself, with absolute paths.
+ * Used when the TypeScript API is not available; undefined when the file
+ * cannot be read that way.
+ */
+function readOwnReferences(configPath) {
+    try {
+        const text = (0, node_fs_1.readFileSync)(configPath, "utf8").replace(/^\uFEFF/, "");
+        const raw = JSON.parse(stripJsonComments(text));
+        if (!Array.isArray(raw.references))
+            return undefined;
+        return raw.references
+            .filter((entry) => typeof entry === "object" && entry !== null && typeof entry.path === "string")
+            .map((entry) => ({
+            path: (0, node_path_1.resolve)((0, node_path_1.dirname)(configPath), entry.path),
+            ...(entry.prepend === true ? { prepend: true } : {}),
+            ...(entry.circular === true ? { circular: true } : {}),
+        }));
+    }
+    catch {
+        return undefined;
+    }
+}
+/** Reads the target tsconfig's effective options, references and `exclude`. */
 function readTargetConfig(configPath, loaded) {
     const { ts } = loaded;
     if (!ts) {
-        return { configPath, unreadable: loaded.problem ?? "no TypeScript package found" };
+        const references = readOwnReferences(configPath);
+        return {
+            configPath,
+            unreadable: loaded.problem ?? "no TypeScript package found",
+            ...(references !== undefined && references.length > 0 ? { references } : {}),
+        };
     }
     try {
         const parsed = ts.getParsedCommandLineOfConfigFile(configPath, {}, {
@@ -102,11 +193,16 @@ function readTargetConfig(configPath, loaded) {
             return { configPath, typescriptVersion: ts.version, unreadable: "the tsconfig could not be parsed" };
         }
         const raw = (parsed.raw ?? {});
+        const references = (parsed.projectReferences ?? []).map((reference) => ({
+            path: reference.path,
+            ...(reference.prepend === true ? { prepend: true } : {}),
+            ...(reference.circular === true ? { circular: true } : {}),
+        }));
         return {
             configPath,
             typescriptVersion: ts.version,
             options: parsed.options,
-            fileNames: parsed.fileNames,
+            ...(references.length > 0 ? { references } : {}),
             hasExclude: raw.exclude !== undefined,
             ts,
         };
@@ -182,35 +278,25 @@ function overrideMatchesTarget(info, override) {
 function targetHasNoEmit(info) {
     return info.options?.noEmit === true;
 }
-const DECLARATION_FILE = /\.d\.([cm]?ts|[^\\/]+\.ts)$/i;
-/** The deepest folder that contains every non-declaration root file. */
-function commonSourceDirectory(fileNames) {
-    const sources = fileNames.filter((file) => !DECLARATION_FILE.test(file)).map((file) => (0, node_path_1.resolve)(file));
-    if (sources.length === 0)
-        return undefined;
-    let common = (0, node_path_1.dirname)(sources[0]);
-    for (const file of sources.slice(1)) {
-        while (!isInside(common, file)) {
-            const parent = (0, node_path_1.dirname)(common);
-            if (parent === common)
-                return (0, node_path_1.parse)(common).root;
-            common = parent;
-        }
-    }
-    return common;
-}
 /**
  * The `compilerOptions` of a run's temporary tsconfig: the override, plus
  * redirects that keep all output in `folders.runDirectory`.
  *
- * - `outDir` (or `outFile`, when the target uses it) goes to the run folder.
- * - `declarationDir`, when the target sets one, goes to the run folder, or is
+ * - `outDir` (or `outFile`, when the run uses it) goes to the run folder.
+ * - `declarationDir`, when the run sets one, goes to the run folder, or is
  *   unset when the run emits no declarations.
  * - `incremental` is turned off unless the variant turns it on or the
  *   options are `composite` (which requires it); a `.tsbuildinfo` file then
  *   goes to the run folder (or `folders.incrementalBuildInfo`).
- * - `rootDir`, when not set, is set to the folder TypeScript would compute.
- *   TypeScript 6 reports error TS5011 when `outDir` is set without it.
+ * - `rootDir`, when not set, is set to the root of the file system on
+ *   TypeScript 6 and later. TypeScript 6 reports error TS5011 when `outDir`
+ *   is set without it. The root holds every source file, also files that
+ *   are only imported from outside the tsconfig's folder; a narrower guess
+ *   would fail with TS6059. Only the layout of the temporary output changes.
+ * - `references` of the target are repeated: `extends` does not inherit them.
+ *
+ * "The run sets" covers the variant's override as well as the target: a
+ * path in a variant is redirected like the target's own.
  * - `exclude`: by default TypeScript excludes the target's `outDir` and
  *   `declarationDir`. Moving them would start including the real output, so
  *   the target's folders are excluded explicitly.
@@ -223,24 +309,33 @@ function commonSourceDirectory(fileNames) {
 function buildRunConfig(info, override, folders, noEmit) {
     const compilerOptions = { ...override };
     const outDir = (0, node_path_1.join)(folders.runDirectory, "out", "emit");
+    const references = info.references !== undefined && info.references.length > 0
+        ? { references: info.references }
+        : {};
     if (!info.options) {
         compilerOptions.outDir = outDir;
         compilerOptions.declarationDir = null;
         compilerOptions.tsBuildInfoFile = null;
+        if (typeof override.outFile === "string") {
+            compilerOptions.outFile = (0, node_path_1.join)(outDir, "bundle.js");
+        }
         if (noEmit)
             compilerOptions.noEmit = true;
-        return { compilerOptions };
+        return { compilerOptions, ...references };
     }
     const base = info.options;
     const converted = convertOverride(info, override) ?? {};
     const effective = { ...base, ...converted };
-    if (base.outFile !== undefined && override.outFile === undefined) {
+    // What the run uses for a path option: the variant's value when it has
+    // one (null unsets the option), else the target's.
+    const pathOption = (key) => override[key] !== undefined ? override[key] : base[key];
+    if (typeof pathOption("outFile") === "string") {
         compilerOptions.outFile = (0, node_path_1.join)(outDir, "bundle.js");
     }
     else {
         compilerOptions.outDir = outDir;
     }
-    if (base.declarationDir !== undefined && override.declarationDir === undefined) {
+    if (typeof pathOption("declarationDir") === "string") {
         compilerOptions.declarationDir =
             effective.declaration || effective.composite
                 ? (0, node_path_1.join)(folders.runDirectory, "out", "declarations")
@@ -255,18 +350,15 @@ function buildRunConfig(info, override, folders, noEmit) {
     }
     else if (override.incremental === undefined) {
         compilerOptions.incremental = false;
-        if (base.tsBuildInfoFile !== undefined && override.tsBuildInfoFile === undefined) {
+        if (typeof pathOption("tsBuildInfoFile") === "string") {
             compilerOptions.tsBuildInfoFile = null;
         }
     }
     // Only TypeScript 6 and later need it (TS5011). Earlier versions compute
-    // the same folder from every emitted file, including imported ones.
+    // the folder themselves from every emitted file, including imported ones.
     const major = Number(info.ts?.versionMajorMinor.split(".")[0] ?? 0);
     if (major >= 6 && base.rootDir === undefined && override.rootDir === undefined && !effective.composite) {
-        const rootDir = commonSourceDirectory(info.fileNames ?? []);
-        if (rootDir !== undefined) {
-            compilerOptions.rootDir = rootDir;
-        }
+        compilerOptions.rootDir = (0, node_path_1.parse)((0, node_path_1.dirname)(info.configPath)).root;
     }
     if (noEmit) {
         compilerOptions.noEmit = true;
@@ -278,9 +370,13 @@ function buildRunConfig(info, override, folders, noEmit) {
     return {
         compilerOptions,
         ...(!info.hasExclude && ownOutput.length > 0 ? { exclude: ownOutput } : {}),
+        ...references,
     };
 }
-/** File name of a run's temporary tsconfig: `tsconfig.tsd-sweep-<slug>-<pid>.json`. */
+/**
+ * File name of a run's temporary tsconfig:
+ * `tsconfig.tsd-sweep-<slug>-<pid>-<sweep id>.json`.
+ */
 exports.TEMP_CONFIG_PREFIX = "tsconfig.tsd-sweep-";
 function slugify(name) {
     const slug = name
@@ -291,17 +387,27 @@ function slugify(name) {
         .replace(/-+$/g, "");
     return slug === "" ? "variant" : slug;
 }
+/** A new id for one sweep; part of its temporary tsconfig file names. */
+function createSweepId() {
+    return (0, node_crypto_1.randomBytes)(4).toString("hex");
+}
 /**
  * Writes the temporary tsconfig next to `configPath` and returns its path.
  * It must sit in the same folder: a tsconfig's folder decides automatic
  * `@types` lookup, the default `include` and how its relative paths resolve.
+ *
+ * `sweepId` (see `createSweepId`) keeps two sweeps that run at the same time
+ * in one process apart, also when their tsconfigs share a folder. The runs
+ * of one sweep use the same id, so the cold and the warm run of an
+ * incremental variant get the same file name.
  */
-function writeRunConfig(configPath, variantName, config) {
-    const file = (0, node_path_1.join)((0, node_path_1.dirname)(configPath), `${exports.TEMP_CONFIG_PREFIX}${slugify(variantName)}-${node_process_1.default.pid}.json`);
+function writeRunConfig(configPath, variantName, config, sweepId) {
+    const file = (0, node_path_1.join)((0, node_path_1.dirname)(configPath), `${exports.TEMP_CONFIG_PREFIX}${slugify(variantName)}-${node_process_1.default.pid}-${sweepId}.json`);
     const content = {
         extends: `./${(0, node_path_1.basename)(configPath)}`,
         compilerOptions: config.compilerOptions,
         ...(config.exclude ? { exclude: config.exclude } : {}),
+        ...(config.references ? { references: config.references } : {}),
     };
     (0, node_fs_1.writeFileSync)(file, `${JSON.stringify(content, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
     return file;
@@ -325,9 +431,4 @@ function readJsonFile(file, what) {
     catch (error) {
         throw new usage_error_1.UsageError(`${what} ${file} is not valid JSON: ${error.message}`);
     }
-}
-/** True when `child` is `parent` or inside it. */
-function isInside(parent, child) {
-    const path = (0, node_path_1.relative)(parent, child);
-    return path === "" || (!path.startsWith(`..${node_path_1.sep}`) && path !== ".." && !(0, node_path_1.isAbsolute)(path));
 }

@@ -7,6 +7,7 @@ exports.CORE_OPTION_NAMES = exports.ADAPTER_PACKAGE_PREFIX = void 0;
 exports.validateAdapter = validateAdapter;
 exports.resolveAdapterModule = resolveAdapterModule;
 exports.loadAdapter = loadAdapter;
+const node_fs_1 = require("node:fs");
 const node_module_1 = require("node:module");
 const node_path_1 = require("node:path");
 const node_process_1 = __importDefault(require("node:process"));
@@ -142,6 +143,114 @@ function describeResolveFailure(error) {
     }
     return (error.message ?? String(error)).split("\n")[0];
 }
+/** The conditions Node.js matches in a package's `exports` for `import()`. */
+const IMPORT_CONDITIONS = new Set(["import", "node", "default"]);
+/**
+ * The target of one `exports` entry under the import conditions: a string,
+ * `null` when the entry says "not exported", undefined when nothing matches.
+ */
+function resolveExportsTarget(target, star) {
+    if (typeof target === "string") {
+        return star === undefined ? target : target.split("*").join(star);
+    }
+    if (target === null) {
+        return null;
+    }
+    if (Array.isArray(target)) {
+        for (const entry of target) {
+            const resolved = resolveExportsTarget(entry, star);
+            if (typeof resolved === "string")
+                return resolved;
+        }
+        return undefined;
+    }
+    if (isObject(target)) {
+        for (const [condition, value] of Object.entries(target)) {
+            if (!IMPORT_CONDITIONS.has(condition))
+                continue;
+            const resolved = resolveExportsTarget(value, star);
+            if (resolved !== undefined)
+                return resolved;
+        }
+    }
+    return undefined;
+}
+/** The file a package's `exports` gives for `subpath` (`.` or `./x`) under the import conditions. */
+function resolveExportsForImport(packageFolder, exportsField, subpath) {
+    const isSubpathMap = isObject(exportsField) && Object.keys(exportsField).some((key) => key.startsWith("."));
+    let target;
+    let star;
+    if (!isSubpathMap) {
+        if (subpath !== ".")
+            return undefined;
+        target = exportsField;
+    }
+    else {
+        const map = exportsField;
+        if (Object.prototype.hasOwnProperty.call(map, subpath)) {
+            target = map[subpath];
+        }
+        else {
+            // Subpath patterns ("./features/*.js"): the longest matching prefix wins.
+            let bestPrefix = -1;
+            for (const key of Object.keys(map)) {
+                const starAt = key.indexOf("*");
+                if (starAt === -1 || starAt !== key.lastIndexOf("*"))
+                    continue;
+                const prefix = key.slice(0, starAt);
+                const suffix = key.slice(starAt + 1);
+                if (subpath.length > prefix.length + suffix.length &&
+                    subpath.startsWith(prefix) &&
+                    subpath.endsWith(suffix) &&
+                    prefix.length > bestPrefix) {
+                    bestPrefix = prefix.length;
+                    target = map[key];
+                    star = subpath.slice(prefix.length, subpath.length - suffix.length);
+                }
+            }
+            if (bestPrefix === -1)
+                return undefined;
+        }
+    }
+    const resolved = resolveExportsTarget(target, star);
+    if (typeof resolved !== "string" || !resolved.startsWith("./")) {
+        return undefined;
+    }
+    const file = (0, node_path_1.resolve)(packageFolder, resolved);
+    const fromPackage = (0, node_path_1.relative)(packageFolder, file);
+    const inside = fromPackage !== "" && !fromPackage.startsWith("..") && !(0, node_path_1.isAbsolute)(fromPackage);
+    return inside && (0, node_fs_1.existsSync)(file) ? file : undefined;
+}
+/**
+ * Resolves a package request the way `import()` does, for a package whose
+ * `exports` has no entry for `require()` (an ES module package that only
+ * lists the `import` condition). `require.resolve` fails for those with
+ * ERR_PACKAGE_PATH_NOT_EXPORTED, and Node.js has no API that resolves with
+ * the import conditions from another folder, so this reads `exports` itself.
+ */
+function resolvePackageForImport(request, requireFromCwd) {
+    const parts = request.split("/");
+    const nameLength = request.startsWith("@") ? 2 : 1;
+    const name = parts.slice(0, nameLength).join("/");
+    const rest = parts.slice(nameLength).join("/");
+    const subpath = rest === "" ? "." : `./${rest}`;
+    for (const folder of requireFromCwd.resolve.paths(name) ?? []) {
+        const packageFolder = (0, node_path_1.join)(folder, name);
+        const manifest = (0, node_path_1.join)(packageFolder, "package.json");
+        if (!(0, node_fs_1.existsSync)(manifest))
+            continue;
+        try {
+            const { exports: exportsField } = JSON.parse((0, node_fs_1.readFileSync)(manifest, "utf8"));
+            return exportsField === undefined
+                ? undefined
+                : resolveExportsForImport(packageFolder, exportsField, subpath);
+        }
+        catch {
+            return undefined;
+        }
+    }
+    return undefined;
+}
 /**
  * The module file for `--compiler <value>`, resolved from `cwd`:
  *
@@ -150,8 +259,10 @@ function describeResolveFailure(error) {
  * 3. `<value>` as a path relative to `cwd` (or absolute).
  *
  * Steps 1 and 2 are skipped for values starting with `.` or absolute paths;
- * step 1 also for scoped package names. Throws an error listing every
- * candidate when none resolves.
+ * step 1 also for scoped package names. A package is resolved as `require()`
+ * resolves it and, when its `exports` has no entry for that, as `import()`
+ * resolves it, so CommonJS, dual and ES-module-only packages all work.
+ * Throws an error listing every candidate when none resolves.
  */
 function resolveAdapterModule(value, cwd = node_process_1.default.cwd()) {
     const requireFromCwd = (0, node_module_1.createRequire)((0, node_path_1.join)(cwd, "noop.js"));
@@ -162,18 +273,24 @@ function resolveAdapterModule(value, cwd = node_process_1.default.cwd()) {
             candidates.push({
                 label: `package "${exports.ADAPTER_PACKAGE_PREFIX}${value}"`,
                 request: `${exports.ADAPTER_PACKAGE_PREFIX}${value}`,
+                isPackage: true,
             });
         }
-        candidates.push({ label: `package "${value}"`, request: value });
+        candidates.push({ label: `package "${value}"`, request: value, isPackage: true });
     }
     const asPath = (0, node_path_1.resolve)(cwd, value);
-    candidates.push({ label: `path ${asPath}`, request: asPath });
+    candidates.push({ label: `path ${asPath}`, request: asPath, isPackage: false });
     const tried = [];
     for (const candidate of candidates) {
         try {
             return requireFromCwd.resolve(candidate.request);
         }
         catch (error) {
+            if (candidate.isPackage && error.code === "ERR_PACKAGE_PATH_NOT_EXPORTED") {
+                const file = resolvePackageForImport(candidate.request, requireFromCwd);
+                if (file !== undefined)
+                    return file;
+            }
             tried.push(`  - ${candidate.label}: ${describeResolveFailure(error)}`);
         }
     }
