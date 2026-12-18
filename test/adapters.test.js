@@ -494,7 +494,12 @@ describe("adapter capabilities and flags", () => {
             name: "@push-based/tsc-diagnostics-esm-only",
             version: "0.0.0",
             type: "module",
-            exports: { ".": { import: "./lib/index.js" }, "./features/*": { import: "./lib/features/*.js" } },
+            // Two patterns with the same prefix: Node.js takes the longer one when both match.
+            exports: {
+                ".": { import: "./lib/index.js" },
+                "./features/*": { import: "./lib/features/*.js" },
+                "./features/*.js": { import: "./lib/specific/*.js" },
+            },
         }));
         const adapterSource = (name, files) => [
             "export default {",
@@ -506,6 +511,7 @@ describe("adapter capabilities and flags", () => {
         ].join("\n");
         ws.write("node_modules/@push-based/tsc-diagnostics-esm-only/lib/index.js", adapterSource("esm-only", 9));
         ws.write("node_modules/@push-based/tsc-diagnostics-esm-only/lib/features/other.js", adapterSource("esm-feature", 11));
+        ws.write("node_modules/@push-based/tsc-diagnostics-esm-only/lib/specific/other.js", adapterSource("esm-specific", 13));
 
         const outputDir = freshOutputDir("esm-only");
         const result = ws.diagnostics("packages/app", "--compiler", "esm-only", "--output-dir", outputDir);
@@ -523,6 +529,16 @@ describe("adapter capabilities and flags", () => {
         );
         assert.equal(feature.status, 0, feature.output);
         assert.equal(readJson(onlyReport(featureDir)).compiler, "esm-feature");
+
+        // Both patterns match "features/other.js"; the longer pattern ("./features/*.js") wins.
+        const specificDir = freshOutputDir("esm-specific");
+        const specific = ws.diagnostics(
+            "packages/app",
+            "--compiler", "@push-based/tsc-diagnostics-esm-only/features/other.js",
+            "--output-dir", specificDir,
+        );
+        assert.equal(specific.status, 0, specific.output);
+        assert.equal(readJson(onlyReport(specificDir)).compiler, "esm-specific");
 
         // A subpath that is not exported is still reported as such.
         const missing = ws.diagnostics("packages/app", "--compiler", "@push-based/tsc-diagnostics-esm-only/internal");
