@@ -189,18 +189,23 @@ function resolveExtends(value, configPath) {
 }
 const RAW_OUTPUT_KEYS = ["outDir", "declarationDir", "outFile"];
 /**
- * The output paths a tsconfig ends up with, and whether it has an `exclude`,
- * following `extends` like the compiler: a file's own value wins over what
- * it extends, and of several extended files the later one wins. Relative
- * paths belong to the file that writes them; `${configDir}` to the target.
+ * The output paths one tsconfig file ends up with, and whether it has an
+ * `exclude`, following `extends` like the compiler: a file's own value wins
+ * over what it extends, and of several extended files the later one wins,
+ * also when it unsets a path. Relative paths belong to the file that writes
+ * them; `${configDir}` to the target.
+ *
+ * `ancestors` are the files that led here, to stop at a cycle. Each extended
+ * file is read in full every time: two files that extend the same base each
+ * bring that base's settings.
  */
-function readRawOutputSettings(configPath, targetFolder, seen) {
-    if (seen.has(configPath) || seen.size > 50)
+function readInheritedOutput(configPath, targetFolder, ancestors) {
+    if (ancestors.includes(configPath) || ancestors.length > 50)
         return undefined;
-    seen.add(configPath);
     const raw = readRawConfig(configPath);
     if (!raw)
         return undefined;
+    const chain = [...ancestors, configPath];
     const output = {};
     let hasExclude = false;
     const bases = Array.isArray(raw.extends) ? raw.extends : [raw.extends];
@@ -208,7 +213,7 @@ function readRawOutputSettings(configPath, targetFolder, seen) {
         if (typeof base !== "string")
             continue;
         const baseFile = resolveExtends(base, configPath);
-        const inherited = baseFile !== undefined ? readRawOutputSettings(baseFile, targetFolder, seen) : undefined;
+        const inherited = baseFile !== undefined ? readInheritedOutput(baseFile, targetFolder, chain) : undefined;
         if (inherited) {
             Object.assign(output, inherited.output);
             hasExclude = hasExclude || inherited.hasExclude;
@@ -225,10 +230,23 @@ function readRawOutputSettings(configPath, targetFolder, seen) {
                 : (0, node_path_1.resolve)((0, node_path_1.dirname)(configPath), value);
         }
         else if (value === null) {
-            delete output[key];
+            output[key] = null;
         }
     }
     return { output, hasExclude: hasExclude || raw.exclude !== undefined };
+}
+/** The output paths the target tsconfig ends up with, read without the TypeScript API. */
+function readRawOutputSettings(configPath) {
+    const inherited = readInheritedOutput(configPath, (0, node_path_1.dirname)(configPath), []);
+    if (!inherited)
+        return undefined;
+    const output = {};
+    for (const key of RAW_OUTPUT_KEYS) {
+        const value = inherited.output[key];
+        if (typeof value === "string")
+            output[key] = value;
+    }
+    return { output, hasExclude: inherited.hasExclude };
 }
 /**
  * The `references` written in the tsconfig file itself, with absolute paths.
@@ -257,7 +275,7 @@ function readTargetConfig(configPath, loaded) {
     const { ts } = loaded;
     if (!ts) {
         const references = readOwnReferences(configPath);
-        const raw = readRawOutputSettings(configPath, (0, node_path_1.dirname)(configPath), new Set());
+        const raw = readRawOutputSettings(configPath);
         return {
             configPath,
             unreadable: loaded.problem ?? "no TypeScript package found",
