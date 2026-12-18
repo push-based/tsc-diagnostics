@@ -16,10 +16,21 @@ export interface TargetConfigInfo {
     references?: ProjectReference[];
     /** True when the config (including what it extends) has an `exclude`. */
     hasExclude?: boolean;
+    /**
+     * Without the TypeScript API: the output paths the config sets, read
+     * from the tsconfig files themselves (absolute paths).
+     */
+    rawOutput?: RawOutputSettings;
     /** Why the config could not be read with the TypeScript API. */
     unreadable?: string;
     /** Loaded TypeScript API, used to compare overrides with the target's options. */
     ts?: TypeScriptApi;
+}
+/** Output paths of a tsconfig and what it extends, read without the TypeScript API. */
+export interface RawOutputSettings {
+    outDir?: string;
+    declarationDir?: string;
+    outFile?: string;
 }
 /** One entry of a tsconfig's `references`. */
 export interface ProjectReference {
@@ -90,9 +101,11 @@ export interface RunOutputFolders {
  *   the target's folders are excluded explicitly.
  * - `noEmit: true` for a sweep without emit.
  *
- * Without the TypeScript API, the target's options are unknown: `outDir`
- * is redirected and `declarationDir` and `tsBuildInfoFile` are unset, which
- * puts declarations and a `.tsbuildinfo` file under the redirected `outDir`.
+ * Without the TypeScript API, the target's options are only known as far as
+ * `info.rawOutput` has them: `outDir` (and `outFile`) are redirected,
+ * `declarationDir` and `tsBuildInfoFile` are unset, which puts declarations
+ * and a `.tsbuildinfo` file under the redirected `outDir`, and the target's
+ * own output folders are excluded as above.
  */
 export declare function buildRunConfig(info: TargetConfigInfo, override: Record<string, unknown>, folders: RunOutputFolders, noEmit: boolean): RunConfig;
 /**

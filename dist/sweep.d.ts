@@ -57,6 +57,13 @@ export interface RunSweepResult {
     };
 }
 /**
+ * The first of the arguments after `--` that a sweep cannot accept: one of
+ * `OWN_COMPILER_OPTIONS` (tsc takes one or two dashes and any case), or a
+ * response file (`@file`), whose content is not checked. An `@...` right
+ * after an option is taken as that option's value (`--types @scope/name`).
+ */
+export declare function findRejectedExtraArgument(extraArgs: readonly string[]): string | undefined;
+/**
  * Runs a sweep: a warm-up compile, the baseline, then every `measure`
  * variant, each through a temporary tsconfig next to the target tsconfig
  * that `extends` it. Writes one diagnostics report per run, a comparison

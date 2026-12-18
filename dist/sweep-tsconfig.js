@@ -150,6 +150,86 @@ function stripJsonComments(text) {
     }
     return result;
 }
+/** A tsconfig file as JSON, or undefined when it cannot be read without the TypeScript API. */
+function readRawConfig(configPath) {
+    try {
+        const text = (0, node_fs_1.readFileSync)(configPath, "utf8").replace(/^\uFEFF/, "");
+        const raw = JSON.parse(stripJsonComments(text));
+        return typeof raw === "object" && raw !== null && !Array.isArray(raw)
+            ? raw
+            : undefined;
+    }
+    catch {
+        return undefined;
+    }
+}
+/** The file an `extends` entry of `configPath` names, or undefined when it is not found. */
+function resolveExtends(value, configPath) {
+    const candidates = value.startsWith(".") || (0, node_path_1.isAbsolute)(value)
+        ? [(0, node_path_1.resolve)((0, node_path_1.dirname)(configPath), value)]
+        : [];
+    for (const candidate of candidates) {
+        for (const file of [candidate, `${candidate}.json`]) {
+            if ((0, node_fs_1.existsSync)(file) && (0, node_fs_1.statSync)(file).isFile())
+                return file;
+        }
+    }
+    if (candidates.length > 0)
+        return undefined;
+    const requireFromConfig = (0, node_module_1.createRequire)(configPath);
+    for (const request of [value, `${value}.json`, `${value}/tsconfig.json`]) {
+        try {
+            return requireFromConfig.resolve(request);
+        }
+        catch {
+            // Try the next form.
+        }
+    }
+    return undefined;
+}
+const RAW_OUTPUT_KEYS = ["outDir", "declarationDir", "outFile"];
+/**
+ * The output paths a tsconfig ends up with, and whether it has an `exclude`,
+ * following `extends` like the compiler: a file's own value wins over what
+ * it extends, and of several extended files the later one wins. Relative
+ * paths belong to the file that writes them; `${configDir}` to the target.
+ */
+function readRawOutputSettings(configPath, targetFolder, seen) {
+    if (seen.has(configPath) || seen.size > 50)
+        return undefined;
+    seen.add(configPath);
+    const raw = readRawConfig(configPath);
+    if (!raw)
+        return undefined;
+    const output = {};
+    let hasExclude = false;
+    const bases = Array.isArray(raw.extends) ? raw.extends : [raw.extends];
+    for (const base of bases) {
+        if (typeof base !== "string")
+            continue;
+        const baseFile = resolveExtends(base, configPath);
+        const inherited = baseFile !== undefined ? readRawOutputSettings(baseFile, targetFolder, seen) : undefined;
+        if (inherited) {
+            Object.assign(output, inherited.output);
+            hasExclude = hasExclude || inherited.hasExclude;
+        }
+    }
+    const own = typeof raw.compilerOptions === "object" && raw.compilerOptions !== null
+        ? raw.compilerOptions
+        : {};
+    for (const key of RAW_OUTPUT_KEYS) {
+        const value = own[key];
+        if (typeof value === "string") {
+            output[key] = value.startsWith("${configDir}")
+                ? (0, node_path_1.resolve)(targetFolder, `.${value.slice("${configDir}".length)}`)
+                : (0, node_path_1.resolve)((0, node_path_1.dirname)(configPath), value);
+        }
+        else if (value === null) {
+            delete output[key];
+        }
+    }
+    return { output, hasExclude: hasExclude || raw.exclude !== undefined };
+}
 /**
  * The `references` written in the tsconfig file itself, with absolute paths.
  * Used when the TypeScript API is not available; undefined when the file
@@ -157,8 +237,7 @@ function stripJsonComments(text) {
  */
 function readOwnReferences(configPath) {
     try {
-        const text = (0, node_fs_1.readFileSync)(configPath, "utf8").replace(/^\uFEFF/, "");
-        const raw = JSON.parse(stripJsonComments(text));
+        const raw = (readRawConfig(configPath) ?? {});
         if (!Array.isArray(raw.references))
             return undefined;
         return raw.references
@@ -178,10 +257,12 @@ function readTargetConfig(configPath, loaded) {
     const { ts } = loaded;
     if (!ts) {
         const references = readOwnReferences(configPath);
+        const raw = readRawOutputSettings(configPath, (0, node_path_1.dirname)(configPath), new Set());
         return {
             configPath,
             unreadable: loaded.problem ?? "no TypeScript package found",
             ...(references !== undefined && references.length > 0 ? { references } : {}),
+            ...(raw ? { rawOutput: raw.output, hasExclude: raw.hasExclude } : {}),
         };
     }
     try {
@@ -302,9 +383,11 @@ function targetHasNoEmit(info) {
  *   the target's folders are excluded explicitly.
  * - `noEmit: true` for a sweep without emit.
  *
- * Without the TypeScript API, the target's options are unknown: `outDir`
- * is redirected and `declarationDir` and `tsBuildInfoFile` are unset, which
- * puts declarations and a `.tsbuildinfo` file under the redirected `outDir`.
+ * Without the TypeScript API, the target's options are only known as far as
+ * `info.rawOutput` has them: `outDir` (and `outFile`) are redirected,
+ * `declarationDir` and `tsBuildInfoFile` are unset, which puts declarations
+ * and a `.tsbuildinfo` file under the redirected `outDir`, and the target's
+ * own output folders are excluded as above.
  */
 function buildRunConfig(info, override, folders, noEmit) {
     const compilerOptions = { ...override };
@@ -316,12 +399,21 @@ function buildRunConfig(info, override, folders, noEmit) {
         compilerOptions.outDir = outDir;
         compilerOptions.declarationDir = null;
         compilerOptions.tsBuildInfoFile = null;
-        if (typeof override.outFile === "string") {
+        const raw = info.rawOutput ?? {};
+        const outFile = override.outFile !== undefined ? override.outFile : raw.outFile;
+        if (typeof outFile === "string") {
             compilerOptions.outFile = (0, node_path_1.join)(outDir, "bundle.js");
         }
         if (noEmit)
             compilerOptions.noEmit = true;
-        return { compilerOptions, ...references };
+        // As with the API below: the compiler excludes the target's own
+        // output folders by default, and moving `outDir` would end that.
+        const rawOutputFolders = [raw.outDir, raw.declarationDir].filter((dir) => dir !== undefined);
+        return {
+            compilerOptions,
+            ...(!info.hasExclude && rawOutputFolders.length > 0 ? { exclude: rawOutputFolders } : {}),
+            ...references,
+        };
     }
     const base = info.options;
     const converted = convertOverride(info, override) ?? {};
@@ -348,8 +440,13 @@ function buildRunConfig(info, override, folders, noEmit) {
     else if (effective.composite) {
         compilerOptions.tsBuildInfoFile = (0, node_path_1.join)(folders.runDirectory, "build.tsbuildinfo");
     }
-    else if (override.incremental === undefined) {
-        compilerOptions.incremental = false;
+    else {
+        // Not incremental: by default, or because the variant says so. A
+        // tsBuildInfoFile without `incremental` is a config error (TS5111),
+        // so it is unset in both cases.
+        if (override.incremental !== false) {
+            compilerOptions.incremental = false;
+        }
         if (typeof pathOption("tsBuildInfoFile") === "string") {
             compilerOptions.tsBuildInfoFile = null;
         }

@@ -191,8 +191,10 @@ function resolveExportsForImport(packageFolder, exportsField, subpath) {
             target = map[subpath];
         }
         else {
-            // Subpath patterns ("./features/*.js"): the longest matching prefix wins.
+            // Subpath patterns ("./features/*.js"). As in Node.js, the longest
+            // prefix before the "*" wins, and among equal prefixes the longest pattern.
             let bestPrefix = -1;
+            let bestLength = -1;
             for (const key of Object.keys(map)) {
                 const starAt = key.indexOf("*");
                 if (starAt === -1 || starAt !== key.lastIndexOf("*"))
@@ -202,8 +204,9 @@ function resolveExportsForImport(packageFolder, exportsField, subpath) {
                 if (subpath.length > prefix.length + suffix.length &&
                     subpath.startsWith(prefix) &&
                     subpath.endsWith(suffix) &&
-                    prefix.length > bestPrefix) {
+                    (prefix.length > bestPrefix || (prefix.length === bestPrefix && key.length > bestLength))) {
                     bestPrefix = prefix.length;
+                    bestLength = key.length;
                     target = map[key];
                     star = subpath.slice(prefix.length, subpath.length - suffix.length);
                 }
