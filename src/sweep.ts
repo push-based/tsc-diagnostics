@@ -34,6 +34,7 @@ import {
 } from "./sweep-summary";
 import {
     buildRunConfig,
+    createSweepId,
     loadTypeScriptForConfig,
     overrideMatchesTarget,
     readJsonFile,
@@ -88,7 +89,7 @@ export interface RunSweepOptions {
     nodeOptions?: string[];
     /** Arguments for the compiler (what follows `--`). */
     extraArgs?: string[];
-    /** Rejected: project references are not inherited through `extends`. */
+    /** Rejected: a build would also compile the referenced projects into their own output folders. */
     build?: boolean;
     /** Default `"html"`: an HTML report per run. `null` writes only JSON reports. */
     reportFormat?: "html" | null;
@@ -217,8 +218,8 @@ export async function runSweep(options: RunSweepOptions): Promise<RunSweepResult
 
     if (options.build) {
         throw new UsageError(
-            "sweep does not support --build: project references are not inherited " +
-            "through \"extends\", so the temporary tsconfig files would compile something else.",
+            "sweep does not support --build: a build also compiles the referenced projects, " +
+            "into their own output folders. A sweep writes nothing into a project.",
         );
     }
 
@@ -280,6 +281,7 @@ export async function runSweep(options: RunSweepOptions): Promise<RunSweepResult
     await mkdir(sweepDir, { recursive: true });
 
     const tempRoot = mkdtempSync(join(tmpdir(), "tsd-sweep-"));
+    const sweepId = createSweepId();
     const untrack = trackSignals();
     pendingCleanup.add(tempRoot);
 
@@ -291,7 +293,7 @@ export async function runSweep(options: RunSweepOptions): Promise<RunSweepResult
         note: string,
     ): Promise<RunDiagnosticsResult> => {
         const config = buildRunConfig(info, override, folders, !emit);
-        const tempConfig = writeRunConfig(configPath, runName, config);
+        const tempConfig = writeRunConfig(configPath, runName, config, sweepId);
         pendingCleanup.add(tempConfig);
 
         try {

@@ -336,7 +336,7 @@ describe("sweep with a compiler adapter", () => {
         assert.equal(runs.length, 4);
         for (const run of runs) {
             assert.equal(path.dirname(run.project), realAppRoot);
-            assert.match(path.basename(run.project), /^tsconfig\.tsd-sweep-[a-z0-9-]+-\d+\.json$/);
+            assert.match(path.basename(run.project), /^tsconfig\.tsd-sweep-[a-z0-9-]+-\d+-[0-9a-f]{8}\.json$/);
             assert.equal(run.exists, true);
             assert.equal(run.config.extends, "./tsconfig.json");
             assert.ok(!path.resolve(run.config.compilerOptions.outDir).startsWith(realAppRoot));
@@ -408,10 +408,101 @@ describe("sweep with a compiler adapter", () => {
 });
 
 describe("sweep temporary tsconfig", () => {
-    const { buildRunConfig } = require(path.join(dist, "sweep-tsconfig.js"));
+    const { buildRunConfig, loadTypeScriptForConfig, readTargetConfig } = require(path.join(dist, "sweep-tsconfig.js"));
+    const runDirectory = path.join(ws.root, "run");
+    const appConfig = path.join(appRoot, "tsconfig.json");
+    /** What the sweep reads from a tsconfig with the TypeScript API. */
+    const readInfo = (configPath) =>
+        readTargetConfig(configPath, loadTypeScriptForConfig(path.dirname(configPath), typescriptPath));
+
+    test("an outFile set by a variant is redirected like the target's own", () => {
+        for (const outFile of [path.join(appRoot, "build", "bundle.js"), "build/bundle.js"]) {
+            const { compilerOptions } = buildRunConfig(readInfo(appConfig), { module: "amd", outFile }, { runDirectory }, false);
+            assert.equal(compilerOptions.outFile, path.join(runDirectory, "out", "emit", "bundle.js"));
+            assert.equal(compilerOptions.outDir, undefined);
+        }
+
+        // Without the TypeScript API as well.
+        const { compilerOptions } = buildRunConfig(
+            { configPath: appConfig, unreadable: "no TypeScript package found" },
+            { module: "amd", outFile: path.join(appRoot, "build", "bundle.js") },
+            { runDirectory },
+            false,
+        );
+        assert.equal(compilerOptions.outFile, path.join(runDirectory, "out", "emit", "bundle.js"));
+    });
+
+    test("a declarationDir or tsBuildInfoFile set by a variant does not point into the project", () => {
+        const info = readInfo(appConfig);
+        const types = path.join(appRoot, "build", "types");
+
+        // The project emits declarations: they go to the run folder.
+        assert.equal(
+            buildRunConfig(info, { declarationDir: types }, { runDirectory }, false).compilerOptions.declarationDir,
+            path.join(runDirectory, "out", "declarations"),
+        );
+        // No declarations in this run: the option is unset.
+        assert.equal(
+            buildRunConfig(info, { declaration: false, declarationDir: types }, { runDirectory }, false).compilerOptions.declarationDir,
+            null,
+        );
+
+        const { compilerOptions } = buildRunConfig(
+            info,
+            { tsBuildInfoFile: path.join(appRoot, "build", "app.tsbuildinfo") },
+            { runDirectory },
+            false,
+        );
+        assert.equal(compilerOptions.incremental, false);
+        assert.equal(compilerOptions.tsBuildInfoFile, null);
+    });
+
+    test("on TypeScript 6 and later, a missing rootDir is set to the file system root", () => {
+        const info = readInfo(appConfig);
+        const root = path.parse(appRoot).root;
+        const major = Number(info.ts.versionMajorMinor.split(".")[0]);
+
+        // With the installed TypeScript.
+        assert.equal(
+            buildRunConfig(info, {}, { runDirectory }, false).compilerOptions.rootDir,
+            major >= 6 ? root : undefined,
+        );
+
+        // As TypeScript 6, whatever is installed.
+        const asVersion6 = { ...info, ts: Object.create(info.ts, { versionMajorMinor: { value: "6.0" } }) };
+        assert.equal(buildRunConfig(asVersion6, {}, { runDirectory }, false).compilerOptions.rootDir, root);
+        // A rootDir from the variant is kept.
+        assert.equal(buildRunConfig(asVersion6, { rootDir: "src" }, { runDirectory }, false).compilerOptions.rootDir, "src");
+    });
+
+    test("the target's references are read, also from a tsconfig with comments and without the TypeScript API", () => {
+        ws.write("refs-unit/lib/tsconfig.json", JSON.stringify({ compilerOptions: { composite: true } }));
+        ws.write("refs-unit/app/tsconfig.json", [
+            "{",
+            '  // A comment, and a URL that is not one: "https://example.com/schema"',
+            '  "$schema": "https://example.com/schema", /* block */',
+            '  "compilerOptions": { "strict": true, },',
+            '  "references": [{ "path": "../lib" }, { "path": "../lib/tsconfig.json", "circular": true, },],',
+            "}",
+        ].join("\n"));
+        const configPath = path.join(ws.root, "refs-unit", "app", "tsconfig.json");
+        const lib = path.join(ws.root, "refs-unit", "lib");
+        const expected = [{ path: lib }, { path: path.join(lib, "tsconfig.json"), circular: true }];
+        const normalized = (references) => references.map((reference) => ({ ...reference, path: path.resolve(reference.path) }));
+
+        assert.deepEqual(normalized(readInfo(configPath).references), expected);
+
+        const withoutApi = readTargetConfig(configPath, { problem: "no TypeScript package found" });
+        assert.deepEqual(normalized(withoutApi.references), expected);
+        assert.deepEqual(
+            normalized(buildRunConfig(withoutApi, {}, { runDirectory }, false).references),
+            expected,
+        );
+        // A tsconfig without references gets none.
+        assert.equal(buildRunConfig(readInfo(appConfig), {}, { runDirectory }, false).references, undefined);
+    });
 
     test("without the TypeScript API, outDir is redirected and declarationDir and tsBuildInfoFile are unset", () => {
-        const runDirectory = path.join(ws.root, "run");
         const config = buildRunConfig(
             { configPath: path.join(appRoot, "tsconfig.json"), unreadable: "no TypeScript package found" },
             { removeComments: true },
@@ -431,7 +522,108 @@ describe("sweep temporary tsconfig", () => {
     });
 });
 
+describe("sweep on real projects", () => {
+    test("a root file that imports from outside its folder compiles in the baseline", () => {
+        // TypeScript 6 needs a rootDir next to the redirected outDir (TS5011).
+        // One derived from the root files alone ("src") fails with TS6059.
+        ws.write("outside/tsconfig.json", JSON.stringify({
+            compilerOptions: { strict: true, target: "es2020", module: "commonjs", types: [] },
+            files: ["src/main.ts"],
+        }));
+        ws.write("outside/shared.ts", "export const shared = 1;\n");
+        ws.write("outside/src/main.ts", 'import { shared } from "../shared";\nexport const main = shared;\n');
+        const outputDir = freshOutputDir("outside");
+        const result = tscSweep(
+            "outside",
+            "--variants", variantsFile([{ name: "removeComments=true", override: { removeComments: true }, category: "measure" }]),
+            "--output-dir", outputDir,
+        );
+
+        assert.equal(result.status, 0, result.output);
+        const summary = readSummary(outputDir);
+        assert.equal(summary.baseline.status, "ok");
+        assert.equal(summary.baseline.compileErrors, 0);
+        assert.equal(summary.variants[0].status, "ok");
+        assert.deepEqual(leftoverConfigs(path.join(ws.root, "outside")), []);
+    });
+
+    test("the target's project references apply to every run", () => {
+        // The referenced project is not built. With the reference, tsc asks for
+        // its output (TS6305), as it does for the project itself. Without it,
+        // the run would compile the referenced sources and measure another program.
+        ws.write("refs/lib/tsconfig.json", JSON.stringify({
+            compilerOptions: { composite: true, strict: true, module: "commonjs", outDir: "dist", rootDir: "src", types: [] },
+            include: ["src"],
+        }));
+        ws.write("refs/lib/src/index.ts", "export const lib = 1;\n");
+        ws.write("refs/app/tsconfig.json", JSON.stringify({
+            compilerOptions: { strict: true, module: "commonjs", outDir: "dist", rootDir: "..", types: [] },
+            include: ["src"],
+            references: [{ path: "../lib" }],
+        }));
+        ws.write("refs/app/src/main.ts", 'import { lib } from "../../lib/src/index";\nexport const main = lib;\n');
+        const outputDir = freshOutputDir("refs");
+        const log = path.join(ws.root, "refs-log.jsonl");
+
+        // The temporary tsconfig repeats the reference with an absolute path.
+        const viaAdapter = sweep(
+            "refs/app",
+            "--compiler", sweepAdapter,
+            "--fixture-log", log,
+            "--no-warmup",
+            "--variants", variantsFile([{ name: "same", override: { fixtureSame: true }, category: "measure" }]),
+            "--output-dir", freshOutputDir("refs-adapter"),
+        );
+        assert.equal(viaAdapter.status, 0, viaAdapter.output);
+        const runs = readLog(log);
+        assert.equal(runs.length, 2);
+        for (const run of runs) {
+            assert.deepEqual(
+                run.config.references.map((reference) => path.resolve(reference.path)),
+                [path.join(fs.realpathSync(ws.root), "refs", "lib")],
+            );
+        }
+
+        // And tsc honours it.
+        const result = tscSweep(
+            "refs/app",
+            "--variants", variantsFile([{ name: "removeComments=true", override: { removeComments: true }, category: "measure" }]),
+            "--output-dir", outputDir,
+        );
+        assert.equal(result.status, 1, result.output);
+        const baseline = runReports(outputDir).map(readJson).find((report) => report.note === "baseline");
+        assert.match(JSON.stringify(baseline), /TS6305/);
+        assert.equal(fs.existsSync(path.join(ws.root, "refs", "lib", "dist")), false, "the referenced project was not built");
+    });
+});
+
 describe("runSweep API", () => {
+    test("two sweeps at the same time on tsconfigs in one folder do not collide", async () => {
+        const { runSweep } = require(path.join(dist, "index.js"));
+        const options = (outputDir) => ({
+            targetRoot: appRoot,
+            compiler: require(sweepAdapter),
+            variants: [
+                { name: "same", override: { fixtureSame: true }, category: "measure" },
+                { name: "incremental", override: { incremental: true }, category: "measure" },
+            ],
+            outputDir,
+            quiet: true,
+        });
+
+        const outcomes = await Promise.all([
+            runSweep(options(freshOutputDir("parallel"))),
+            runSweep(options(freshOutputDir("parallel"))),
+        ]);
+
+        for (const outcome of outcomes) {
+            assert.equal(outcome.exitCode, 0);
+            // "same", then the cold and the warm run of "incremental".
+            assert.deepEqual(outcome.summary.variants.map((variant) => variant.status), ["ok", "ok", "ok"]);
+        }
+        assertProjectUntouched();
+    });
+
     test("returns the summary and file paths without printing", async () => {
         const { runSweep, DEFAULT_SWEEP_VARIANTS } = require(path.join(dist, "index.js"));
         const outputDir = freshOutputDir("api");
