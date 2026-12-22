@@ -1,12 +1,9 @@
 "use strict";
-var __importDefault = (this && this.__importDefault) || function (mod) {
-    return (mod && mod.__esModule) ? mod : { "default": mod };
-};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.JsoncEditError = void 0;
 exports.setJsoncValue = setJsoncValue;
 exports.appendJsoncArrayItem = appendJsoncArrayItem;
-const typescript_1 = __importDefault(require("typescript"));
+const typescript_api_1 = require("./typescript-api");
 /**
  * Small, comment-preserving edits to JSON-with-comments files such as
  * tsconfig.json. Only the inserted or replaced text changes: comments,
@@ -18,13 +15,14 @@ class JsoncEditError extends Error {
 }
 exports.JsoncEditError = JsoncEditError;
 function parseDocument(text) {
-    const { error } = typescript_1.default.parseConfigFileTextToJson("tsconfig.json", text);
+    const ts = (0, typescript_api_1.loadTypeScriptApi)();
+    const { error } = ts.parseConfigFileTextToJson("tsconfig.json", text);
     if (error) {
-        throw new JsoncEditError(`the file is not valid JSON (${typescript_1.default.flattenDiagnosticMessageText(error.messageText, " ")})`);
+        throw new JsoncEditError(`the file is not valid JSON (${ts.flattenDiagnosticMessageText(error.messageText, " ")})`);
     }
-    const sourceFile = typescript_1.default.parseJsonText("tsconfig.json", text);
+    const sourceFile = ts.parseJsonText("tsconfig.json", text);
     const root = sourceFile.statements[0]?.expression;
-    if (!root || !typescript_1.default.isObjectLiteralExpression(root)) {
+    if (!root || !ts.isObjectLiteralExpression(root)) {
         throw new JsoncEditError("the file does not contain a JSON object");
     }
     return {
@@ -51,10 +49,11 @@ function isFirstOnLine(text, position) {
     return text.slice(lineStart(text, position), position).trim() === "";
 }
 function propertyName(property) {
-    if (!typescript_1.default.isPropertyAssignment(property))
+    const ts = (0, typescript_api_1.loadTypeScriptApi)();
+    if (!ts.isPropertyAssignment(property))
         return undefined;
     const name = property.name;
-    return typescript_1.default.isStringLiteral(name) || typescript_1.default.isIdentifier(name) || typescript_1.default.isNumericLiteral(name)
+    return ts.isStringLiteral(name) || ts.isIdentifier(name) || ts.isNumericLiteral(name)
         ? name.text
         : undefined;
 }
@@ -91,8 +90,9 @@ function serialize(document, value, indent) {
  * a new line in the existing indentation; one-line containers stay on one line.
  */
 function insertEntry(document, container, render) {
+    const ts = (0, typescript_api_1.loadTypeScriptApi)();
     const { text, sourceFile, eol, indentUnit } = document;
-    const elements = typescript_1.default.isObjectLiteralExpression(container)
+    const elements = ts.isObjectLiteralExpression(container)
         ? container.properties
         : container.elements;
     const open = container.getStart(sourceFile);
@@ -131,13 +131,14 @@ function insertEntry(document, container, render) {
 }
 /** Walks `path` (all but its last key) through nested objects. */
 function walk(document, path) {
+    const ts = (0, typescript_api_1.loadTypeScriptApi)();
     let parent = document.root;
     for (let index = 0; index < path.length - 1; index++) {
         const property = findProperty(parent, path[index]);
         if (!property) {
             return { parent, key: path[index], missing: path.slice(index + 1) };
         }
-        if (!typescript_1.default.isObjectLiteralExpression(property.initializer)) {
+        if (!ts.isObjectLiteralExpression(property.initializer)) {
             throw new JsoncEditError(`"${path.slice(0, index + 1).join(".")}" is not an object`);
         }
         parent = property.initializer;
@@ -167,6 +168,7 @@ function setJsoncValue(text, path, value) {
 }
 /** Appends `item` to the array at `path`, creating the array if it is missing. */
 function appendJsoncArrayItem(text, path, item) {
+    const ts = (0, typescript_api_1.loadTypeScriptApi)();
     if (path.length === 0)
         throw new JsoncEditError("empty path");
     const document = parseDocument(text);
@@ -175,7 +177,7 @@ function appendJsoncArrayItem(text, path, item) {
     if (!existing) {
         return setJsoncValue(text, path, [item]);
     }
-    if (!typescript_1.default.isArrayLiteralExpression(existing.initializer)) {
+    if (!ts.isArrayLiteralExpression(existing.initializer)) {
         throw new JsoncEditError(`"${path.join(".")}" is not an array`);
     }
     return insertEntry(document, existing.initializer, (indent) => serialize(document, item, indent));

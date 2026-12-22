@@ -39,11 +39,14 @@ const ANSI_ESCAPE = /\u001b\[[0-9;]*m/g;
  *   src/index.ts(1,14): error TS2322: …   (--pretty false, the default)
  *   src/index.ts:1:14 - error TS2322: …   (--pretty)
  *   error TS5058: …                       (not tied to a file)
+ *
+ * The code is capital letters followed by digits. tsc prints `TS`; a
+ * compiler adapter's compiler may print its own prefix in the same format.
  */
-const COMPILE_ERROR_LINE = /^(?:\S.*?(?:\(\d+,\d+\): |:\d+:\d+ - ))?error TS\d+:/;
+const COMPILE_ERROR_LINE = /^(?:\S.*?(?:\(\d+,\d+\): |:\d+:\d+ - ))?error [A-Z]+\d+:/;
 /**
- * Returns the compile errors tsc printed during the run, one line each
- * (`src/index.ts(1,14): error TS2322: …`). When this is non-empty, the
+ * Returns the compile errors the compiler printed during the run, one line
+ * each (`src/index.ts(1,14): error TS2322: …`). When this is non-empty, the
  * report's timings come from a program that failed to type-check.
  */
 function findCompileErrors(report) {

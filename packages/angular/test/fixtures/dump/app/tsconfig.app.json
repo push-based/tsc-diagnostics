@@ -1,0 +1,12 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "../out/app-tsc",
+    // No baseUrl: these targets resolve against this folder, and the dump
+    // has to make them absolute.
+    "paths": {
+      "@fixture/shared": ["./src/shared/index.ts"]
+    }
+  },
+  "files": ["src/main.ts"]
+}

@@ -7,7 +7,7 @@ exports.runListProjectsCli = runListProjectsCli;
 const promises_1 = require("node:fs/promises");
 const node_path_1 = require("node:path");
 const node_process_1 = __importDefault(require("node:process"));
-const typescript_1 = __importDefault(require("typescript"));
+const typescript_api_1 = require("./typescript-api");
 function printUsage() {
     console.log(`
 Usage:
@@ -42,6 +42,7 @@ async function runListProjectsCli(args) {
             }
         }
     }
+    const ts = (0, typescript_api_1.loadTypeScriptApiOrExit)();
     const resolvedTsconfig = (0, node_path_1.resolve)(node_process_1.default.cwd(), tsconfigPath);
     let raw;
     try {
@@ -53,9 +54,9 @@ async function runListProjectsCli(args) {
     }
     // TypeScript's own parser: accepts comments and trailing commas like tsc does.
     // It needs forward slashes: with `C:\...` it crashes on a file with syntax errors.
-    const { config, error } = typescript_1.default.parseConfigFileTextToJson(resolvedTsconfig.split(node_path_1.sep).join("/"), raw);
+    const { config, error } = ts.parseConfigFileTextToJson(resolvedTsconfig.split(node_path_1.sep).join("/"), raw);
     if (error) {
-        console.error(`Error: Cannot parse ${resolvedTsconfig}: ${typescript_1.default.flattenDiagnosticMessageText(error.messageText, " ")}`);
+        console.error(`Error: Cannot parse ${resolvedTsconfig}: ${ts.flattenDiagnosticMessageText(error.messageText, " ")}`);
         node_process_1.default.exit(1);
     }
     const parsed = (config ?? {});

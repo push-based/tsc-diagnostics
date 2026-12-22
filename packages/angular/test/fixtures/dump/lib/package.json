@@ -1,0 +1,8 @@
+{
+  "name": "@fixture/dump-lib",
+  "version": "0.0.0",
+  "private": true,
+  "peerDependencies": {
+    "@angular/core": "*"
+  }
+}

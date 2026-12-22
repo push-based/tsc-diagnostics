@@ -10,7 +10,8 @@
     }
   },
   "release": {
-    "projects": ["@push-based/tsc-diagnostics"],
+    "projects": ["@push-based/tsc-diagnostics", "@push-based/tsc-diagnostics-angular"],
+    "projectsRelationship": "fixed",
     "changelog": {
       "automaticFromRef": true,
       "projectChangelogs": false,

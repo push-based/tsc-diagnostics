@@ -1,17 +1,22 @@
 // Tests run against the built package in dist/ (what actually gets published).
-// Run with `npm test`, which builds first.
+// Run with `npm test`, which builds first. Shared helpers: test/helpers.js.
 const { test, describe, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const vm = require("node:vm");
-
-const repoRoot = path.join(__dirname, "..");
-const dist = path.join(repoRoot, "dist");
-const cli = path.join(dist, "cli.js");
-const typescriptPath = path.dirname(require.resolve("typescript/package.json", { paths: [repoRoot] }));
+const {
+    repoRoot,
+    dist,
+    cli,
+    typescriptPath,
+    tempWorkspace,
+    removeTempFolders,
+    createWorkspace,
+    lines,
+    renderReportPage,
+} = require("./helpers");
 
 const { expandGlobPattern, isGlobPattern } = require(path.join(dist, "glob.js"));
 const { serializeForScript, injectScriptData } = require(path.join(dist, "serialize-for-script.js"));
@@ -22,126 +27,16 @@ const { setJsoncValue, appendJsoncArrayItem } = require(path.join(dist, "jsonc-e
 
 const HOSTILE_TYPE = '"</script><img src=x onerror=alert(1)>"';
 
-let workspace;
-const extraWorkspaces = [];
-
-/** Creates a temporary folder holding `files` (relative path -> content). */
-function tempWorkspace(files) {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ts-diagnostics-test-"));
-    extraWorkspaces.push(root);
-    for (const [relativePath, content] of Object.entries(files)) {
-        const file = path.join(root, relativePath);
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file, content);
-    }
-    return root;
-}
-
-function lines(...content) {
-    return `${content.join("\n")}\n`;
-}
-
-function write(relativePath, content) {
-    const file = path.join(workspace, relativePath);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, content);
-}
-
-function createProject(name, source, parent = "packages") {
-    write(`${parent}/${name}/tsconfig.json`, JSON.stringify({
-        compilerOptions: { strict: true, noEmit: true, skipLibCheck: true },
-        include: ["src"],
-    }));
-    write(`${parent}/${name}/src/index.ts`, source);
-}
-
-function run(file, args, options = {}) {
-    const env = { ...process.env };
-    delete env.TSD_OUTPUT;
-    const result = spawnSync(process.execPath, [file, ...args], {
-        cwd: workspace,
-        encoding: "utf8",
-        env,
-        ...options,
-    });
-    return { ...result, output: `${result.stdout}\n${result.stderr}` };
-}
-
-function diagnostics(...args) {
-    return run(cli, ["diagnostics", ...args, "--typescript", typescriptPath]);
-}
-
-function reportFiles(project, extension, parent = "packages") {
-    const base = path.join(workspace, parent, project, "ts-diagnostics");
-    if (!fs.existsSync(base)) return [];
-    return fs.readdirSync(base).flatMap((stamp) =>
-        fs.readdirSync(path.join(base, stamp))
-            .filter((file) => file.endsWith(`-ts-diagnostics.${extension}`))
-            .map((file) => path.join(base, stamp, file)));
-}
-
-function latestReportFile(project, extension) {
-    // Run folders are named by timestamp, so they sort chronologically.
-    const file = reportFiles(project, extension).sort().at(-1);
-    assert.ok(file, `a ${extension} report exists for ${project}`);
-    return file;
-}
-
-// Runs the HTML report's own script against a minimal stand-in for the DOM
-// (Observable Plot, loaded from a CDN in the browser, is stubbed out) and
-// returns a lookup for the elements the script wrote to.
-function renderReportPage(htmlFile) {
-    const html = fs.readFileSync(htmlFile, "utf8");
-    const data = JSON.parse(html.match(/window\.__PB_REPORT_DATA__ = (.*?); \} catch/s)[1]);
-    const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-        .replace(/^\s*import .*$/m, "");
-
-    // Elements start with the classes the markup gives them (e.g. "hidden").
-    const markupClasses = new Map();
-    for (const [tag, id] of html.matchAll(/<[a-z]+\b[^>]*\bid="([^"]+)"[^>]*>/g)) {
-        markupClasses.set(`#${id}`, (tag.match(/\bclass="([^"]*)"/)?.[1] ?? "").split(/\s+/));
-    }
-
-    const elements = new Map();
-    const createElement = (selector) => {
-        const classes = new Set(markupClasses.get(selector));
-        return {
-            innerHTML: "",
-            textContent: "",
-            value: "time",
-            dataset: {},
-            classList: {
-                add: (name) => classes.add(name),
-                remove: (name) => classes.delete(name),
-                contains: (name) => classes.has(name),
-            },
-            setAttribute() {},
-            replaceChildren() {},
-            appendChild() {},
-            append() {},
-            addEventListener() {},
-        };
-    };
-    const element = (selector) => {
-        if (!elements.has(selector)) elements.set(selector, createElement(selector));
-        return elements.get(selector);
-    };
-
-    vm.runInNewContext(script, {
-        window: { __PB_REPORT_DATA__: data },
-        document: { querySelector: element, getElementById: (id) => element(`#${id}`), createElement: () => createElement() },
-        Plot: new Proxy({}, { get: (_, name) => (name === "plot" ? () => createElement() : () => ({})) }),
-    });
-    return element;
-}
-
-function aggregate(...args) {
-    const output = path.join(workspace, `agg-${Math.random().toString(36).slice(2)}.json`);
-    const result = run(cli, ["aggregate", ...args, "-o", output]);
-    assert.equal(result.status, 0, result.output);
-    const html = fs.readFileSync(output.replace(/\.json$/, ".html"), "utf8");
-    return { result, aggregated: JSON.parse(fs.readFileSync(output, "utf8")), html };
-}
+const {
+    root: workspace,
+    write,
+    createProject,
+    run,
+    diagnostics,
+    reportFiles,
+    latestReportFile,
+    aggregate,
+} = createWorkspace();
 
 // A report as `diagnostics` writes it, trimmed to what `aggregate` reads.
 function writeReport(relativeDir, report) {
@@ -182,7 +77,6 @@ function htmlReportLabels(html, reports) {
 }
 
 before(() => {
-    workspace = fs.mkdtempSync(path.join(os.tmpdir(), "ts-diagnostics-test-"));
     createProject("app-a", "export const a: number = 1;\n");
     createProject("app-b", "export const b: string = 'b';\n");
     createProject("broken", [
@@ -192,11 +86,7 @@ before(() => {
     ].join("\n"));
 });
 
-after(() => {
-    for (const root of [workspace, ...extraWorkspaces]) {
-        fs.rmSync(root, { recursive: true, force: true });
-    }
-});
+after(removeTempFolders);
 
 describe("glob expansion", () => {
     test("detects glob patterns", () => {
@@ -296,6 +186,26 @@ describe("metric parsing", () => {
             "src/index.ts:4:5 - error TS2322: Type '2' is not assignable to type '1'.",
         ]);
         assert.deepEqual(findCompileErrors({ stdout: STATISTICS.join("\n"), stderr: "" }), []);
+    });
+
+    test("findCompileErrors accepts error codes with another prefix than TS", () => {
+        const errors = [
+            "src/view.html(3,9): error FX8001: 'fx-card' is not a known element.",
+            "src/view.html:3:9 - error FX8001: 'fx-card' is not a known element.",
+            "error ABC12: Not tied to a file.",
+        ];
+        const notErrors = [
+            "src/view.html(4,1): warning FX8101: Unused attribute.",
+            "error: the build failed",
+            "error fx8001: lower-case prefix",
+            "error 8001: no prefix",
+            "  error FX8001: indented continuation line",
+            "The message mentions error FX8001: in the middle.",
+        ];
+        const stdout = [...errors, ...notErrors, ...STATISTICS].join("\n");
+        assert.deepEqual(findCompileErrors({ stdout, stderr: "" }), errors);
+        // Lines that are not errors are not statistics either.
+        assert.deepEqual(Object.keys(parseDiagnostics(stdout)), STATISTIC_KEYS);
     });
 });
 
@@ -427,6 +337,64 @@ describe("diagnostics command", () => {
     });
 });
 
+describe("Command row of the run metadata", () => {
+    const longJson = JSON.stringify({ project: "/tmp/tsd-adapter-HQMfr6/tsconfig.json", noEmit: false, outDir: "/tmp/tsd-adapter-HQMfr6/out" });
+
+    function commandLineLabel(command) {
+        const context = { command };
+        const shared = fs.readFileSync(path.join(dist, "theme", "shared-report.js"), "utf8");
+        vm.runInNewContext(`${shared}\nresult = commandLineLabel(command);`, context);
+        return context.result;
+    }
+
+    test("shortens plain paths, keeps flags, and cuts other long arguments", () => {
+        assert.equal(
+            commandLineLabel(["node", "/repo/node_modules/typescript/bin/tsc", "-p", "/repo/libs/a/tsconfig.json", "--cpu-prof-dir=/a/b"]),
+            "tsc -p tsconfig.json --cpu-prof-dir=/a/b",
+        );
+        assert.equal(commandLineLabel(["node", "C:\\repo\\bin\\tsc"]), "tsc");
+        // An adapter passing one JSON string: not shortened at its last "/".
+        const label = commandLineLabel(["node", "/opt/adapter/runner.js", longJson]);
+        assert.ok(label.startsWith(`runner.js ${longJson.slice(0, 20)}`), label);
+        assert.ok(label.endsWith("…"), label);
+        assert.equal(label.length, "runner.js ".length + 60);
+        // Short non-path arguments stay whole, also with a "/" inside.
+        assert.equal(commandLineLabel(["node", '{"a":"b/c"}', "two words/x"]), '{"a":"b/c"} two words/x');
+        assert.equal(commandLineLabel(undefined), "");
+    });
+
+    test("the detail report shows the cut argument; the page data keeps the full command", async () => {
+        const result = diagnostics("packages/app-a");
+        assert.equal(result.status, 0, result.output);
+        const report = JSON.parse(fs.readFileSync(latestReportFile("app-a", "json"), "utf8"));
+        const tscPage = renderReportPage(latestReportFile("app-a", "html"));
+        assert.match(tscPage("#metadata").innerHTML, />Command<\/dt>\s*<dd[^>]*>tsc --/);
+
+        const { renderReport } = require(path.join(dist, "ts-diagnostics.js"));
+        const command = [process.execPath, "/opt/adapter/runner.js", longJson];
+        const outputPath = path.join(workspace, "command-row.html");
+        await renderReport({
+            templatePath: path.join(dist, "theme", "layouts", "detail-layout.html"),
+            outputPath,
+            reportData: { ...report, compiler: "my-compiler", command },
+        });
+        const metadata = renderReportPage(outputPath)("#metadata").innerHTML;
+        assert.match(metadata, /runner\.js \{&quot;project&quot;:/);
+        assert.match(metadata, /…/);
+        assert.doesNotMatch(metadata, /HQMfr6&quot;,&quot;noEmit/);
+        // The page data, like the JSON report, keeps the full argument.
+        const html = fs.readFileSync(outputPath, "utf8");
+        const data = JSON.parse(html.match(/window\.__PB_REPORT_DATA__ = (.*?); \} catch/s)[1]);
+        assert.deepEqual(data.command, command);
+
+        // Both layouts that show run metadata use the shared helper.
+        for (const layout of ["detail-layout.html", "list-layout.html"]) {
+            const html = fs.readFileSync(path.join(dist, "theme", "layouts", layout), "utf8");
+            assert.ok(html.includes('["Command", commandLineLabel(report.command)]'), layout);
+        }
+    });
+});
+
 describe("aggregate command", () => {
     test("a glob only includes the matching projects", () => {
         const output = path.join(workspace, "agg-a.json");
@@ -487,6 +455,114 @@ describe("aggregate command", () => {
         assert.match(result.output, /Deduplication: 3 reports => 2 unique projects/);
         assert.deepEqual(aggregated.reports.map((r) => r.project ?? null), [null, "./tsconfig.prod.json"]);
         assert.deepEqual(htmlReportLabels(html, aggregated.reports), ["app", "app/./tsconfig.prod.json"]);
+    });
+
+    test("runs of one tsconfig with different --name values are separate projects", () => {
+        const root = path.join(workspace, "named", "app");
+        const dir = "named/app/ts-diagnostics";
+        const project = "tsconfig.diagnose.json";
+        writeReport(`${dir}/1`, { schemaVersion: 2, targetRoot: root, targetName: "app-esm", project, generatedAt: "2026-01-01T10:00:00.000Z", files: 1, seconds: 1 });
+        writeReport(`${dir}/2`, { schemaVersion: 2, targetRoot: root, targetName: "app-cjs", project, generatedAt: "2026-01-02T10:00:00.000Z", files: 2, seconds: 2 });
+        writeReport(`${dir}/3`, { schemaVersion: 2, targetRoot: root, targetName: "app-esm", project, generatedAt: "2026-01-03T10:00:00.000Z", files: 3, seconds: 3 });
+
+        const { result, aggregated } = aggregate(dir);
+        assert.equal(result.status, 0, result.output);
+        assert.match(result.output, /Deduplication: 3 reports => 2 unique projects/);
+        assert.deepEqual(
+            aggregated.reports.map((r) => [r.targetName, r.generatedAt]),
+            [["app-cjs", "2026-01-02T10:00:00.000Z"], ["app-esm", "2026-01-03T10:00:00.000Z"]],
+        );
+    });
+
+    test("version 1 reports of one project are still grouped by root and -p", () => {
+        // 1.0.0 had no --name: targetName is always the root folder's name.
+        const root = path.join(workspace, "legacy", "app");
+        const dir = "legacy/app/ts-diagnostics";
+        writeReport(`${dir}/1`, { targetRoot: root, project: "tsconfig.prod.json", generatedAt: "2026-01-01T10:00:00.000Z", files: 1, seconds: 1 });
+        writeReport(`${dir}/2`, { targetRoot: root, project: "./tsconfig.prod.json", generatedAt: "2026-01-02T10:00:00.000Z", files: 2, seconds: 2 });
+
+        const { result, aggregated } = aggregate(dir);
+        assert.equal(result.status, 0, result.output);
+        assert.deepEqual(aggregated.reports.map((r) => [r.schemaVersion, r.targetName]), [[1, "app"]]);
+        assert.equal(aggregated.reports[0].generatedAt, "2026-01-02T10:00:00.000Z");
+        assert.match(result.output, /Deduplication: 2 reports => 1 unique projects/);
+    });
+
+    test("a name given with --name is the row label; -p is added only to tell rows apart", () => {
+        // Real path: process.cwd() is resolved (macOS: /var -> /private/var).
+        const at = (folder) => path.join(fs.realpathSync(workspace), "labels", folder);
+        const outside = (name) => path.join(workspace, "dist", "my-lib", name, "tsconfig.diagnose.json");
+        const day = (n) => `2026-01-0${n}T10:00:00.000Z`;
+        const dir = "labels";
+        // Dumped configs stored outside the project, one name per entry point.
+        writeReport(`${dir}/1`, { targetRoot: at("my-lib"), targetName: "my-lib__src", project: outside("src"), generatedAt: day(1), files: 1, seconds: 1 });
+        writeReport(`${dir}/2`, { targetRoot: at("my-lib"), targetName: "my-lib__testing", project: outside("testing"), generatedAt: day(2), files: 2, seconds: 2 });
+        // One name for two tsconfigs of one root: -p tells them apart.
+        writeReport(`${dir}/3`, { targetRoot: at("other"), targetName: "shared", project: "tsconfig.a.json", generatedAt: day(3), files: 3, seconds: 3 });
+        writeReport(`${dir}/4`, { targetRoot: at("other"), targetName: "shared", project: "tsconfig.b.json", generatedAt: day(4), files: 4, seconds: 4 });
+        // One name and one -p in two roots: the root is added in brackets.
+        writeReport(`${dir}/5`, { targetRoot: at("x"), targetName: "dup", project: "tsconfig.json", generatedAt: day(5), files: 5, seconds: 5 });
+        writeReport(`${dir}/6`, { targetRoot: at("y"), targetName: "dup", project: "tsconfig.json", generatedAt: day(6), files: 6, seconds: 6 });
+        // No --name: today's label, folder name plus -p.
+        writeReport(`${dir}/7`, { targetRoot: at("plain"), project: "tsconfig.lib.json", generatedAt: day(7), files: 7, seconds: 7 });
+
+        const { result, aggregated, html } = aggregate(dir);
+        assert.equal(result.status, 0, result.output);
+        assert.deepEqual(htmlReportLabels(html, aggregated.reports), [
+            "dup/tsconfig.json (labels/x)",
+            "dup/tsconfig.json (labels/y)",
+            "my-lib__src",
+            "my-lib__testing",
+            "plain/tsconfig.lib.json",
+            "shared/tsconfig.a.json",
+            "shared/tsconfig.b.json",
+        ]);
+
+        // The console table uses the same labels (roots relative to the
+        // current directory, with the platform's separator).
+        const rows = result.stdout.split(/\r?\n/).filter((line) => line.startsWith("│") && /\d/.test(line));
+        const consoleLabels = rows.map((row) => row.split("│")[2].trim().replace(/^'|'$/g, "").replace(/\\\\|\\/g, "/"));
+        assert.deepEqual(consoleLabels, htmlReportLabels(html, aggregated.reports));
+        assert.doesNotMatch(result.stdout, /\.\.\//);
+    });
+
+    test("a --name equal to the folder name is still the row label", () => {
+        const at = (folder) => path.join(fs.realpathSync(workspace), "same-name", folder);
+        const outside = (name) => path.join(workspace, "dist", "configs", name, "tsconfig.diagnose.json");
+        const day = (n) => `2026-01-0${n}T10:00:00.000Z`;
+        const dir = "same-name";
+        // `-n main-app` on packages/main-app, with the tsconfig stored elsewhere.
+        writeReport(`${dir}/1`, { schemaVersion: 2, targetRoot: at("main-app"), nameSource: "option", project: outside("main-app"), generatedAt: day(1), files: 1, seconds: 1 });
+        // No --name: the folder name plus -p, as before.
+        writeReport(`${dir}/2`, { schemaVersion: 2, targetRoot: at("plain"), nameSource: "folder", project: "tsconfig.lib.json", generatedAt: day(2), files: 2, seconds: 2 });
+        // A report without nameSource whose name is the folder name: read as "no --name".
+        writeReport(`${dir}/3`, { targetRoot: at("older"), project: "tsconfig.lib.json", generatedAt: day(3), files: 3, seconds: 3 });
+
+        const { result, aggregated, html } = aggregate(dir);
+        assert.equal(result.status, 0, result.output);
+        const labels = ["main-app", "older/tsconfig.lib.json", "plain/tsconfig.lib.json"];
+        assert.deepEqual(htmlReportLabels(html, aggregated.reports), labels);
+        const rows = result.stdout.split(/\r?\n/).filter((line) => line.startsWith("│") && /\d/.test(line));
+        assert.deepEqual(rows.map((row) => row.split("│")[2].trim().replace(/^'|'$/g, "")), labels);
+        assert.doesNotMatch(result.stdout, /\.\.\//);
+    });
+
+    test("reports record whether the name was given with --name", () => {
+        const readReport = (dir, name) => {
+            const [stamp] = fs.readdirSync(path.join(workspace, dir));
+            return JSON.parse(fs.readFileSync(path.join(workspace, dir, stamp, `${name}-ts-diagnostics.json`), "utf8"));
+        };
+        // The name equals the folder name; only nameSource tells the two runs apart.
+        let result = diagnostics("packages/app-a", "-n", "app-a", "--output-dir", "name-source/given");
+        assert.equal(result.status, 0, result.output);
+        result = diagnostics("packages/app-a", "--output-dir", "name-source/default");
+        assert.equal(result.status, 0, result.output);
+
+        const given = readReport("name-source/given", "app-a");
+        const byDefault = readReport("name-source/default", "app-a");
+        assert.equal(given.targetName, byDefault.targetName);
+        assert.equal(given.nameSource, "option");
+        assert.equal(byDefault.nameSource, "folder");
     });
 
     test("the HTML report labels same-named projects distinctly", () => {

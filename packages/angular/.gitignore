@@ -1,0 +1,3 @@
+# Written by the dump tests (ng-packagr and @angular/build output).
+test/fixtures/dump/out
+test/fixtures/dump/.angular

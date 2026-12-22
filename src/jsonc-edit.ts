@@ -1,4 +1,5 @@
-import ts from "typescript";
+import type ts from "typescript";
+import { loadTypeScriptApi } from "./typescript-api";
 
 /**
  * Small, comment-preserving edits to JSON-with-comments files such as
@@ -27,6 +28,7 @@ interface JsoncDocument {
 }
 
 function parseDocument(text: string): JsoncDocument {
+    const ts = loadTypeScriptApi();
     const { error } = ts.parseConfigFileTextToJson("tsconfig.json", text);
     if (error) {
         throw new JsoncEditError(
@@ -73,6 +75,7 @@ function isFirstOnLine(text: string, position: number): boolean {
 }
 
 function propertyName(property: ts.ObjectLiteralElementLike): string | undefined {
+    const ts = loadTypeScriptApi();
     if (!ts.isPropertyAssignment(property)) return undefined;
     const name = property.name;
     return ts.isStringLiteral(name) || ts.isIdentifier(name) || ts.isNumericLiteral(name)
@@ -124,6 +127,7 @@ function insertEntry(
     container: JsonContainer,
     render: (indent: string | null) => string,
 ): string {
+    const ts = loadTypeScriptApi();
     const { text, sourceFile, eol, indentUnit } = document;
     const elements: ts.NodeArray<ts.Node> = ts.isObjectLiteralExpression(container)
         ? container.properties
@@ -172,6 +176,7 @@ function walk(
     document: JsoncDocument,
     path: readonly string[],
 ): { parent: ts.ObjectLiteralExpression; key: string; missing?: string[] } {
+    const ts = loadTypeScriptApi();
     let parent = document.root;
     for (let index = 0; index < path.length - 1; index++) {
         const property = findProperty(parent, path[index]);
@@ -218,6 +223,7 @@ export function setJsoncValue(text: string, path: readonly string[], value: unkn
 
 /** Appends `item` to the array at `path`, creating the array if it is missing. */
 export function appendJsoncArrayItem(text: string, path: readonly string[], item: unknown): string {
+    const ts = loadTypeScriptApi();
     if (path.length === 0) throw new JsoncEditError("empty path");
     const document = parseDocument(text);
     const { parent, key, missing } = walk(document, path);
