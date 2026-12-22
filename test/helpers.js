@@ -52,13 +52,33 @@ function lines(...content) {
     return `${content.join("\n")}\n`;
 }
 
-/** Runs a Node script without TSD_OUTPUT set; returns spawnSync's result plus `output` (stdout and stderr). */
+/**
+ * A copy of `env` (default: process.env) for a child process whose output a
+ * test reads: without TSD_OUTPUT and without FORCE_COLOR. Task runners such
+ * as Nx set FORCE_COLOR for the commands they start (`nx release publish`
+ * runs this suite through `prepublishOnly`). With it, console.table() colours
+ * every cell even when stdout is a pipe, and the tables no longer match as
+ * plain text. Windows keeps the spelling a variable was set with, so names
+ * are compared in upper case.
+ */
+function testEnv(env = process.env) {
+    const result = {};
+    for (const [key, value] of Object.entries(env)) {
+        if (!["TSD_OUTPUT", "FORCE_COLOR"].includes(key.toUpperCase())) {
+            result[key] = value;
+        }
+    }
+    return result;
+}
+
+/**
+ * Runs a Node script with testEnv() as its environment; returns spawnSync's
+ * result plus `output` (stdout and stderr).
+ */
 function run(file, args, options = {}) {
-    const env = { ...process.env };
-    delete env.TSD_OUTPUT;
     const result = spawnSync(process.execPath, [file, ...args], {
         encoding: "utf8",
-        env,
+        env: testEnv(),
         ...options,
     });
     return { ...result, output: `${result.stdout}\n${result.stderr}` };
@@ -195,17 +215,16 @@ function writeFakeNpx(binDir, line) {
 }
 
 /**
- * A copy of `env` (default: process.env) without TSD_OUTPUT and with `dir`
- * first on PATH. Windows spells the variable `Path`; every spelling is
- * replaced by a single `PATH`.
+ * testEnv(env) with `dir` first on PATH. Windows spells the variable `Path`;
+ * every spelling is replaced by a single `PATH`.
  */
 function envWithPathFirst(dir, env = process.env) {
     const result = {};
     let current = "";
-    for (const [key, value] of Object.entries(env)) {
+    for (const [key, value] of Object.entries(testEnv(env))) {
         if (key.toUpperCase() === "PATH") {
             current = value ?? "";
-        } else if (key !== "TSD_OUTPUT") {
+        } else {
             result[key] = value;
         }
     }
