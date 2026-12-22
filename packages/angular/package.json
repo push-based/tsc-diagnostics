@@ -1,6 +1,6 @@
 {
   "name": "@push-based/tsc-diagnostics-angular",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Angular compiler (ngc) adapter for @push-based/tsc-diagnostics: TypeScript performance statistics and traces for Angular projects",
   "keywords": [
     "angular",

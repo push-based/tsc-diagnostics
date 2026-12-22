@@ -1,3 +1,13 @@
+## 1.1.1 (2026-12-22)
+
+### 🩹 Fixes
+
+- make the tests pass when FORCE_COLOR is set, as under nx release publish ([ad5b93e](https://github.com/push-based/tsc-diagnostics/commit/ad5b93e))
+
+### ❤️ Thank You
+
+- vato
+
 ## 1.1.0 (2026-12-22)
 
 ### 🚀 Features
