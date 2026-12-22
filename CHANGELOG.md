@@ -1,3 +1,51 @@
+## 1.1.0 (2026-12-22)
+
+### 🚀 Features
+
+- load typescript only when a command needs its JavaScript API ([04009f2](https://github.com/push-based/tsc-diagnostics/commit/04009f2))
+- add --output-dir to write the run folder into an exact directory ([cd39f7b](https://github.com/push-based/tsc-diagnostics/commit/cd39f7b))
+- add -n/--name to set the report name ([13efd4a](https://github.com/push-based/tsc-diagnostics/commit/13efd4a))
+- add --note to label a run ([ff62939](https://github.com/push-based/tsc-diagnostics/commit/ff62939))
+- add --node-options to pass Node.js flags to the compiler ([188bf79](https://github.com/push-based/tsc-diagnostics/commit/188bf79))
+- accept an absolute -p and label it relative to the target root ([0f404f8](https://github.com/push-based/tsc-diagnostics/commit/0f404f8))
+- make typescript a peer dependency ([767c3b2](https://github.com/push-based/tsc-diagnostics/commit/767c3b2))
+- make the compiler pluggable with --compiler and compiler adapters ([6dce33f](https://github.com/push-based/tsc-diagnostics/commit/6dce33f))
+- export runDiagnostics(options) as the programmatic diagnostics run ([f032f21](https://github.com/push-based/tsc-diagnostics/commit/f032f21))
+- take a relative -p from the current directory when the target root has no such file ([2be72eb](https://github.com/push-based/tsc-diagnostics/commit/2be72eb))
+- add the Angular compiler adapter package @push-based/tsc-diagnostics-angular ([4fd4dd4](https://github.com/push-based/tsc-diagnostics/commit/4fd4dd4))
+- run an installed @typescript/analyze-trace instead of downloading it ([f2feb19](https://github.com/push-based/tsc-diagnostics/commit/f2feb19))
+- add --no-analyze-trace to write a trace without analyzing it ([7d0a6c1](https://github.com/push-based/tsc-diagnostics/commit/7d0a6c1))
+- show the run note in the compare console table ([ff83216](https://github.com/push-based/tsc-diagnostics/commit/ff83216))
+- add a tsconfig dump step to the Angular adapter package ([ff00b11](https://github.com/push-based/tsc-diagnostics/commit/ff00b11))
+- add the sweep command ([d6094aa](https://github.com/push-based/tsc-diagnostics/commit/d6094aa))
+
+### 🩹 Fixes
+
+- give every diagnostics run its own folder ([9ce8598](https://github.com/push-based/tsc-diagnostics/commit/9ce8598))
+- keep Angular's extendedDiagnostics check configuration in the adapter's compile ([83bd1b9](https://github.com/push-based/tsc-diagnostics/commit/83bd1b9))
+- treat runs with different report names as separate projects in aggregate ([7a7cc48](https://github.com/push-based/tsc-diagnostics/commit/7a7cc48))
+- show a name given with --name as the aggregate row label ([386e36b](https://github.com/push-based/tsc-diagnostics/commit/386e36b))
+- name the compiler that produced the metrics in the HTML reports ([f955c82](https://github.com/push-based/tsc-diagnostics/commit/f955c82))
+- shorten only plain paths in the report's Command row ([444ab0c](https://github.com/push-based/tsc-diagnostics/commit/444ab0c))
+- print expected CLI errors without a stack trace ([58fe504](https://github.com/push-based/tsc-diagnostics/commit/58fe504))
+- print the missing TypeScript API error without a stack trace ([cf66590](https://github.com/push-based/tsc-diagnostics/commit/cf66590))
+- print sweep usage errors without a stack trace ([76c395f](https://github.com/push-based/tsc-diagnostics/commit/76c395f))
+- print Angular adapter setup errors without a stack trace ([21d20e2](https://github.com/push-based/tsc-diagnostics/commit/21d20e2))
+- count compile errors whose code has another prefix than TS ([2197748](https://github.com/push-based/tsc-diagnostics/commit/2197748))
+- keep a --name that equals the folder name as the aggregate row label ([50bcbb1](https://github.com/push-based/tsc-diagnostics/commit/50bcbb1))
+- skip the trace analysis after a crashed compile and record how it ended ([c8ba2d1](https://github.com/push-based/tsc-diagnostics/commit/c8ba2d1))
+- keep sweep runs out of the project and on the target's own program ([a82e301](https://github.com/push-based/tsc-diagnostics/commit/a82e301))
+- find adapter packages that only export the import condition ([440ca11](https://github.com/push-based/tsc-diagnostics/commit/440ca11))
+- reject sweep arguments that move the output, and keep the fallback and incremental cases isolated ([46c8569](https://github.com/push-based/tsc-diagnostics/commit/46c8569))
+- pick the longest matching exports pattern for an adapter package ([389b376](https://github.com/push-based/tsc-diagnostics/commit/389b376))
+- redirect an outFile bundle in the Angular adapter's compile ([b7dfad6](https://github.com/push-based/tsc-diagnostics/commit/b7dfad6))
+- read every extended tsconfig in full when the TypeScript API is missing ([4ceaa94](https://github.com/push-based/tsc-diagnostics/commit/4ceaa94))
+- reject a response file after an option that does not take it as its value ([d941a69](https://github.com/push-based/tsc-diagnostics/commit/d941a69))
+
+### ❤️ Thank You
+
+- vato
+
 ## 1.0.0 (2026-11-03)
 
 First standalone release, extracted from `push-based/ts-perf-experiments`.

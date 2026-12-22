@@ -1,6 +1,6 @@
 {
   "name": "@push-based/tsc-diagnostics",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Run TypeScript compiler diagnostics (--extendedDiagnostics) and turn them into JSON and HTML performance reports",
   "keywords": [
     "typescript",
